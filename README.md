@@ -39,7 +39,7 @@ dotplot(sol)                         # the saved curves in the terminal, colored
 `evolve(curve, U, tspan; dt, symbol, saveat, tol, Nmax, scheme, rigid, callback, coarsen, mesh, verbose, adaptive,
 errtol, dtmin, dtmax)`: `curve` is a parametrization `ξ -> (x, y)`, a `ThetaLState`, or a vector of them; `U(X, t)` (or
 `U(Xs, t)` for several) returns the normal velocity at the grid points; `dt` is a number or `dt(X, t)`, or with
-`adaptive = true` the step is chosen from ETDRK2's embedded error estimate, kept below `errtol` (default 1e-5;
+`adaptive = true` the step is chosen from the scheme's embedded error estimate, kept below `errtol` (default 1e-5;
 `dt` then the first step, or a bound if a function; `dtmin`, `dtmax`); N is chosen to `tol`, doubled when needed
 and, with `coarsen = true`, halved when the curve has become smooth; `mesh = AdaptiveMesh()` clusters the points
 where the curve bends (below); `callback(integ)` runs after each step;
@@ -129,15 +129,25 @@ starts on the fewest points that resolve it remeshed) and whenever the spacing d
 | Scheme | Order | Evaluations per step | Error estimate | With no symbol |
 |:--|:--|:--|:--|:--|
 | `ETDRK2()` (default) | 2 | 2 (midpoint, end) | embedded exponential Euler, before the end evaluation | explicit midpoint |
+| `ETDRK3()` | 3 | 3 (c = 1/3, 2/3, end) | embedded order 2, before the end evaluation | Heun's third-order method |
+| `ETDRK4()` | 4 | 5 (c = 1/2, 1/2, 1, 1/2, end) | embedded order 3, before the end evaluation | a five-stage RK of order 4 |
 | `ExpEuler()` | 1 | 1 (end) | none | explicit Euler |
 
-Both take `filter_order = 36` and `filter_cutoff` (`0`: N/2; an integer; `:auto`: from `noise_cutoff` after the
+ETDRK3 and ETDRK4 are Hochbruck & Ostermann's schemes that keep their order under a stiff symbol (the four-stage
+exponential RK4 of Cox & Matthews or Krogstad may not). Per evaluation they win once the accuracy wanted is well below
+the error at the stability limit: curve shortening of a star to 10⁻⁶ per step takes 1168 evaluations with ETDRK2, 225
+with ETDRK3 and 60 with ETDRK4. `errtol` bounds the estimate per step; ETDRK2 and ETDRK3 end below it, ETDRK4 a few
+times above (its embedded solution shares its nodes 0, ½, 1, so the estimate misses part of the quadrature error).
+
+All take `filter_order = 36` and `filter_cutoff` (`0`: N/2; an integer; `:auto`: from `noise_cutoff` after the
 first evaluation). The end evaluation is the next step's first stage. Per curve and mode the step is
 
     stage i:  φ̂⁽ⁱ⁾ = e^{cᵢz} φ̂ + h Σⱼ Aᵢⱼ(z) Rⱼ,   end:  φ̂ₙ₊₁ = e^{z} φ̂ + h Σᵢ bᵢ(z) Rᵢ,   z = σh,
 
-with R = θ_t − σφ̂ explicit, L by the same weights at z = 0, and x₀ by the averaged rigid motion (exact when it is
-constant). Rigid motion is exact for every scheme; the exponential weights keep a state at rest fixed under a
+with R = θ_t − σφ̂ explicit, L by the same weights at z = 0, and x₀ on the rigid motion (exact when it is constant):
+averaged over the stages for ETDRK2 and ExpEuler, of the scheme's order for ETDRK3 and ETDRK4. On a curve that starts
+round the fitted rotation is ill-conditioned and costs the higher orders their order (the vortex wind-up from a disk:
+second order for all three). Rigid motion is exact for every scheme; the exponential weights keep a state at rest fixed under a
 symbol.
 
 ## Limits
@@ -151,7 +161,8 @@ symbol.
   points along the curve explicitly: Δt ≲ s_α/(k_max |T|). A first-order symbol damps it; steps beyond it are
   unstable (test/test_stepping.jl, the manufactured ellipse).
 - **Frozen symbols** must bound the true stiffness (anisotropy: the maximum of γ + γ″ on the curve). With ETDRK2 a
-  symbol may overstate the true rate but must not understate it by more than a third (0 ≤ σ_true/σ ≤ 3/2);
+  symbol may overstate the true rate but must not understate it by more than a third (0 ≤ σ_true/σ ≤ 3/2; ETDRK3
+  1.62, ETDRK4 2);
   `check_symbol(problem)` measures the rates of the velocity and reports the step limit a weaker symbol leaves.
 - **Non-uniform grid.** On a remeshed curve the stiffness varies along it (mode k has wavenumber k/s_α); the symbol
   at the finest spacing keeps the step stable but costs accuracy where the points are sparse (Adaptive meshing).
@@ -195,7 +206,8 @@ julia --project=examples examples/coarsening.jl
 
 - **A scheme**: a struct `<: OneStepScheme` with one field `filter::SpectralFilter`, a keyword constructor, and
   methods `stage_nodes(scheme)` (the cᵢ, c₁ = 0), `scheme_weights(scheme, z) -> (A, b, b̂)` (tuples of the weights at
-  z = σh) and optionally `has_error_estimate(scheme) = true` (src/stepping/schemes.jl). The generic step does the rest.
+  z = σh) and optionally `has_error_estimate(scheme) = true` and `error_order(scheme)` (the order of b̂, for the step
+  controller) (src/stepping/schemes.jl). The generic step does the rest.
 
 ## Layout
 

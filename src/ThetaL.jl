@@ -27,7 +27,7 @@ closest to U (`rigid_part`). The tangential velocity is the rigid one plus that 
 rigid motion does not move the points along the curve: it adds Ω to θ_t, and moves x₀ on the rigid motion, which the
 step integrates exactly. A rigid translation and rotation are therefore exact at any Δt.
 Small scales: θ_t ≈ σ(q) φ̂_k with σ the symbol, the growth rate of a mode of wavenumber q = 2π|k|/L (σ < 0
-damps), frozen per curve at the start of each step. The one-step schemes (`ETDRK2`, `ExpEuler`) are exponential
+damps), frozen per curve at the start of each step. The one-step schemes (`ETDRK2`, `ETDRK3`, `ETDRK4`, `ExpEuler`) are exponential
 Runge–Kutta methods: the remainder R = θ_t − σφ̂ is explicit, integrated against e^{σt} with ϕ-function weights.
 A spectral filter is applied to φ after each stage and to U_d before differentiation.
 
@@ -69,7 +69,7 @@ export CurveProblem, CurveField, BulkState, Evaluation, StepFailure, RigidMotion
 # the stiffness of a velocity, measured, and the symbol checked against it
 export measure_symbol, check_symbol
 # schemes and the step
-export OneStepScheme, ETDRK2, ExpEuler, SpectralFilter, noise_cutoff, thetaL_rhs, thetaL_step, StepResult
+export OneStepScheme, ETDRK2, ETDRK3, ETDRK4, ExpEuler, SpectralFilter, noise_cutoff, thetaL_rhs, thetaL_step, StepResult
 # the integrator and its edits
 export ThetaLIntegrator, init, advance!, step!, progress_line, double_grid!, halve_grid!, set_curve!, add_curve!,
        remove_curve!, offset_curve!, remesh!, curve_index, checkpoint

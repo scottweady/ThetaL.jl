@@ -82,10 +82,11 @@ simple scripts; `init`/`advance!` for anything more.
 - `dt`: the step, a number or a function `dt(X, t)` (`dt(Xs, t)` for several curves). With `adaptive`, optional:
   a number is the first step (default: a guess from the velocity), a function a bound on each step (a stability
   limit, as `dtmax`).
-- `adaptive = true`: the step is chosen from the embedded error estimate of the scheme (`ETDRK2`; an
-  `ArgumentError` for a scheme without one) and kept below `errtol` (`advance!`'s, an absolute bound per step on
-  the largest of |Δφ|, |ΔL|/L and |Δx₀|/L between the step and its embedded first-order one, over the curves).
-  The next step is h·clamp(0.9 (errtol/err)^½, 0.2, 5) (err ∝ h²); a step over `errtol` is rejected before its end
+- `adaptive = true`: the step is chosen from the embedded error estimate of the scheme (`ETDRK2`, `ETDRK3`,
+  `ETDRK4`; an `ArgumentError` for a scheme without one) and kept below `errtol` (`advance!`'s, an absolute bound
+  per step on the largest of |Δφ|, |ΔL|/L and |Δx₀|/L between the step and its embedded solution, of one order
+  less, over the curves). The next step is h·clamp(0.9 (errtol/err)^{1/(q+1)}, 0.2, 5) (err ∝ h^{q+1}, q the
+  embedded order: ½ for ETDRK2, ⅓ for ETDRK3, ¼ for ETDRK4); a step over `errtol` is rejected before its end
   evaluation (one evaluation lost) and retried with the step so shrunk, a step rejected for another reason (the
   velocity threw `StepFailure`, a non-positive length, `validate`) with a quarter of it. The steps stay within
   `dtmin` and `dtmax`; below `dtmin`, or after 30 rejections in a row, the run stops with an error. Small steps
@@ -171,7 +172,7 @@ function _step_control(dt, scheme::OneStepScheme, adaptive::Bool, errtol::Real, 
         return nothing
     end
     has_error_estimate(scheme) || throw(ArgumentError("adaptive = true needs a scheme with an error estimate " *
-                                                      "(ETDRK2), not " * string(nameof(typeof(scheme)))))
+                                                      "(ETDRK2, ETDRK3, ETDRK4), not " * string(nameof(typeof(scheme)))))
     errtol > 0 || throw(ArgumentError("errtol = " * string(errtol) * ": must be positive"))
     0 <= dtmin < dtmax || throw(ArgumentError("dtmin = " * string(dtmin) * ", dtmax = " * string(dtmax) *
                                               ": need 0 ≤ dtmin < dtmax"))
@@ -180,8 +181,12 @@ function _step_control(dt, scheme::OneStepScheme, adaptive::Bool, errtol::Real, 
     _StepControl(Float64(errtol), Float64(dtmin), Float64(dtmax), dt isa Number ? Float64(dt) : NaN, false)
 end
 
-# The first step when none is given: the time in which the fastest point moves sqrt(errtol)/10 of its curve's
-# length (the estimate is ~ (h·rate)² for a smooth motion); a step too large is rejected at the cost of one
+# (errtol/err)^{1/(q+1)}: the factor on the step that brings an estimate err ∝ h^{q+1} to errtol (q the embedded
+# order; the square root for q = 1)
+_step_factor(ratio::Float64, q::Int) = q == 1 ? sqrt(ratio) : ratio^(1 / (q + 1))
+
+# The first step when none is given: the time in which the fastest point moves errtol^{1/(q+1)}/10 of its curve's
+# length (the estimate is ~ (h·rate)^{q+1} for a smooth motion); a step too large is rejected at the cost of one
 # evaluation and shrunk
 function _first_step(integ::ThetaLIntegrator, errtol::Float64)
     integ.U === nothing && _evaluate_initial!(integ)
@@ -189,7 +194,7 @@ function _first_step(integ::ThetaLIntegrator, errtol::Float64)
     for (X, U) in zip(integ.states, integ.U::Vector{Vector{Float64}})
         isempty(U) || (rate = max(rate, maximum(abs, U) / X.L))
     end
-    rate > 0 ? 0.1 * sqrt(errtol) / rate : Inf
+    rate > 0 ? 0.1 * _step_factor(errtol, error_order(integ.scheme)) / rate : Inf
 end
 
 # The loop of `evolve` and `solve` (functions positional and unspecialized: one compiled loop for all of them)
@@ -246,7 +251,7 @@ end
 # One attempt of the adaptive loop towards `stop`: true if accepted. The step taken is the controller's, bounded by
 # a step function dt, and fitted to the time left: all of it if within 10% of the step (and the bound), half of it
 # if less than two steps (no sliver before a saved time). After the attempt the controller's step is the next one: from the estimate
-# (err ∝ h² for the embedded order-1 step, hence the square root; err = 0 grows it the most), back up to the step it
+# (err ∝ h^{q+1} for the embedded order-q solution, `_step_factor`; err = 0 grows it the most), back up to the step it
 # had if the attempt was cut short by a saved time and the estimate allows, never grown right after a rejection.
 Base.@nospecializeinfer function _adaptive_step!(integ::ThetaLIntegrator, ctrl::_StepControl, stop::Float64, dt,
                                                  several::Bool)
@@ -258,15 +263,15 @@ Base.@nospecializeinfer function _adaptive_step!(integ::ThetaLIntegrator, ctrl::
     h = min(ctrl.h, hmax)
     hc = left <= min(1.1h, hmax) ? left : left < 2h ? left / 2 : h          # (never stretched past the bound)
     status = advance!(integ, hc == left ? stop : t + hc; errtol=ctrl.errtol)
-    st = integ.stats; err = st.error_estimate
+    st = integ.stats; err = st.error_estimate; q = error_order(integ.scheme)
     if status === :success
-        ρ = err > 0 ? _SAFETY * sqrt(ctrl.errtol / err) : isnan(err) ? 1.0 : Inf
+        ρ = err > 0 ? _SAFETY * _step_factor(ctrl.errtol / err, q) : isnan(err) ? 1.0 : Inf
         ctrl.h = clamp(hc * clamp(ρ, _FMIN, ctrl.rejected ? 1.0 : max(_FMAX, h / hc)), ctrl.dtmin, ctrl.dtmax)
         ctrl.rejected = false
         return true
     end
     by_estimate = st.last_rejection === :error_estimate && err > 0 && isfinite(err)
-    ctrl.h = hc * (by_estimate ? clamp(_SAFETY * sqrt(ctrl.errtol / err), _FMIN, _SAFETY) : _FFAIL)
+    ctrl.h = hc * (by_estimate ? clamp(_SAFETY * _step_factor(ctrl.errtol / err, q), _FMIN, _SAFETY) : _FFAIL)
     ctrl.rejected = true
     why = "the step from t = " * string(t) * " was rejected " * string(st.consecutive_rejections) *
           " times in a row (last: " * string(st.last_rejection) *

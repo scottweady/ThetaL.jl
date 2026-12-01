@@ -45,7 +45,7 @@ curves in the terminal, overlaid and colored by time; `dotplot(sol; animate = tr
   ``u(x)``, `velocity_components(X, u.(curve_points(X)))[1]` is ``u \cdot n``.
 - `symbol` is the stiff part of `U` (below); `q -> -q^2` is that of ``U = -\kappa``.
 - `dt` is a number or a function `dt(X, t)`; or `adaptive = true` chooses the step from the embedded error
-  estimate of ETDRK2, kept below `errtol` (default 1e-5, per step; `dt` is then the first step, or a bound on each
+  estimate of the scheme (ETDRK2 by default; `ETDRK3`, `ETDRK4`), kept below `errtol` (default 1e-5, per step; `dt` is then the first step, or a bound on each
   if a function; `dtmin`, `dtmax` bound it). Small steps where the curve moves fast, large ones once it relaxes. N is chosen to the tolerance `tol` and doubled when the curve needs
   it; `coarsen = true` also halves it once the curve has become smooth.
 - `verbose = true` prints a line at each saved time: the time, the steps, the last Δt, N and the velocity

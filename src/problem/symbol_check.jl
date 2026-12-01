@@ -15,7 +15,8 @@
 # φ̂ ↦ G φ̂, G from its weights (`scheme_weights`) at z = σ_g h, with the explicit rate μ = λ − σ_g. For ETDRK2,
 #   G = e^{z} + hμ(ϕ₁ − 2ϕ₂)(z) + 2hμ ϕ₂(z) (e^{z/2} + (hμ/2) ϕ₁(z/2)),
 # and as σ_g h → −∞, G → r + 2r² with r = μ/σ_g = λ/σ_g − 1: |G| ≤ 1 for every Δt only if −1 ≤ r ≤ 1/2, i.e.
-# 0 ≤ λ/σ_g ≤ 3/2 for real rates (ExpEuler: G → −r, 0 ≤ λ/σ_g ≤ 2). A symbol weaker than 2/3 of the true rate (or
+# 0 ≤ λ/σ_g ≤ 3/2 for real rates (ExpEuler: G → −r, 0 ≤ λ/σ_g ≤ 2; ETDRK3 0 ≤ λ/σ_g ≤ 1.62, ETDRK4 0 ≤ λ/σ_g ≤ 2,
+# from their weights numerically). A symbol weaker than 2/3 of the true rate (or
 # none) leaves a step limit Δt ~ 1/|λ| at that mode. The check computes, per measured mode, the largest step with
 # |G| ≤ max(1, e^{Re λ h}) (a mode that truly grows may grow as fast as it does), by scanning h and bisecting.
 
@@ -115,7 +116,8 @@ are passed on: `k`, `ε`, `windows`, …) on each curve of `curves` (default all
 `dt_max` is the first h at which |G| exceeds max(1, e^{Re λ h}) (`Inf`: stable at every step).
 
 For ETDRK2 and real rates the condition at large steps is 0 ≤ λ/σ_g ≤ 3/2: a symbol may overstate the true rate
-(the mode is then damped less per step), and must not understate it by more than a third (ExpEuler:
+(the mode is then damped less per step), and must not understate it by more than a third (ETDRK3: 0 ≤ λ/σ_g ≤
+1.62; ETDRK4: 0 ≤ λ/σ_g ≤ 2; ExpEuler:
 0 ≤ λ/σ_g ≤ 2, by up to half). Beyond that a step limit
 Δt ~ 1/|λ| remains at that mode, which a stiff velocity turns into Δt ~ q^{−p}.
 

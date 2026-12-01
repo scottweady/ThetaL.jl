@@ -42,7 +42,7 @@ dotplot(sol)       # the curves in the terminal, colored by time
 | | |
 |:--|:--|
 | Problems | any number of curves, a velocity that couples them, a stiff symbol, a function of the wavenumber that may also depend on the curve |
-| Schemes | exponential Runge–Kutta, `ETDRK2` (order 2, with an error estimate) and `ExpEuler` (order 1); others are a type and a weights function |
+| Schemes | exponential Runge–Kutta, `ETDRK2` (order 2, the default), `ETDRK3` and `ETDRK4` (orders 3 and 4), each with an error estimate, and `ExpEuler` (order 1); others are a type and a weights function |
 | Integrator | exact landing on a time, transactional steps (a rejected step changes nothing), warm-start contexts for expensive velocities |
 | Curves | added, removed, replaced or refined between steps; ids stay stable; checkpoints restart a run identically |
 | Utilities | distances (close approach), integrals along a curve, the parallel curve, area-preserving projections, the velocity of the tracked points |

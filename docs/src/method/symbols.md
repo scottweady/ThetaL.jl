@@ -39,7 +39,8 @@ stiffness needs. An imaginary part is a transport rate, left explicit.
 explicitly, and multiplies ``\hat\phi`` by ``G(\sigma h, (\lambda-\sigma) h)`` (from the scheme's weights). For
 ETDRK2, ``G = e^{z} + w(\phi_1 - 2\phi_2)(z) + 2w\phi_2(z)\,(e^{z/2} + \tfrac{w}{2}\phi_1(z/2))`` with ``z = \sigma h``,
 ``w = (\lambda - \sigma)h``; at large steps ``G \to r + 2r^2``, ``r = \lambda/\sigma - 1``, so the step is stable at
-every ``\Delta t`` only for ``0 \le \lambda/\sigma \le 3/2`` (ExpEuler: ``G \to -r``, ``0 \le \lambda/\sigma \le 2``).
+every ``\Delta t`` only for ``0 \le \lambda/\sigma \le 3/2`` (ExpEuler: ``G \to -r``, ``0 \le \lambda/\sigma \le 2``;
+ETDRK3: ``0 \le \lambda/\sigma \le 1.62``; ETDRK4: ``0 \le \lambda/\sigma \le 2``).
 A weaker symbol leaves a limit ``\Delta t \sim 1/|\lambda|`` at the mode; the check reports, per mode, the largest
 step with ``|G| \le \max(1, e^{\mathrm{Re}\,\lambda h})``, and warns when that is below `dt` (without `dt`: when any
 measured mode has one). The step bears it out to a few percent (test/test_symbol_check.jl).

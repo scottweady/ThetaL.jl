@@ -64,11 +64,16 @@ end
 end
 
 @testset "the stability bound of a mode" begin
-    # σ_g treated exactly, λ − σ_g explicitly: at large steps ETDRK2 needs 0 ≤ λ/σ_g ≤ 3/2, ExpEuler 0 ≤ λ/σ_g ≤ 2
+    # σ_g treated exactly, λ − σ_g explicitly: at large steps ETDRK2 needs 0 ≤ λ/σ_g ≤ 3/2, ETDRK3 0 ≤ λ/σ_g ≤ 1.62,
+    # ETDRK4 and ExpEuler 0 ≤ λ/σ_g ≤ 2
     σg = -100.0
-    for (ρ, rk2, ee) in ((1.0, true, true), (0.0, true, true), (1.45, true, true), (1.55, false, true),
-                         (1.95, false, true), (2.05, false, false), (-0.5, true, true))
+    for (ρ, rk2, rk3, rk4, ee) in ((1.0, true, true, true, true), (0.0, true, true, true, true),
+                                   (1.45, true, true, true, true), (1.55, false, true, true, true),
+                                   (1.65, false, false, true, true), (1.95, false, false, true, true),
+                                   (2.05, false, false, false, false), (-0.5, true, true, true, true))
         @test isinf(_stable_step(ETDRK2(), σg, complex(ρ * σg))) == rk2
+        @test isinf(_stable_step(ETDRK3(), σg, complex(ρ * σg))) == rk3
+        @test isinf(_stable_step(ETDRK4(), σg, complex(ρ * σg))) == rk4
         @test isinf(_stable_step(ExpEuler(), σg, complex(ρ * σg))) == ee
     end
     # no symbol: ETDRK2 is the explicit midpoint rule, stable for h|λ| ≤ 2

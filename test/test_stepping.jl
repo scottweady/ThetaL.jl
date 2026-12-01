@@ -10,7 +10,7 @@ using ThetaL: Vec2, _kvec, _filter, Lawson2
 import ThetaL.FFTW
 include(joinpath(@__DIR__, "common", "curves.jl"))
 
-const SCHEMES = (ETDRK2(), ExpEuler())
+const SCHEMES = (ETDRK2(), ETDRK3(), ETDRK4(), ExpEuler())
 
 @testset "uniform normal velocity on a circle" begin
     N, c = 64, 0.7
@@ -62,11 +62,11 @@ end
     @test 1e-10 < curve_distance(z0, turned.(curve_points(sol.curves[end]))) < 1e-3
 end
 
-@testset "second order under a linear flow; the classical method with no symbol" begin
+@testset "orders 1 to 4 under a linear flow; the classical method with no symbol" begin
     A = [0.3 0.5; -0.4 -0.1]; T = 0.4
     X0 = smooth_state(128); z0 = curve_function(X0)
     back = x -> Vec2(exp(-T * A) * x)
-    for (scheme, order) in ((ETDRK2(), 2), (ExpEuler(), 1))
+    for (scheme, order) in ((ETDRK2(), 2), (ETDRK3(), 3), (ETDRK4(), 4), (ExpEuler(), 1))
         e = map((0.1, 0.05, 0.025)) do dt
             X = evolve(X0, field(x -> Vec2(A * x)), (0, T); dt, symbol=q -> -0.5q, scheme).curves[end]
             curve_distance(z0, back.(curve_points(X)))
@@ -74,9 +74,11 @@ end
         @printf("linear flow, %s: errors %.2e %.2e %.2e, ratios %.2f %.2f\n", nameof(typeof(scheme)), e..., e[1] / e[2], e[2] / e[3])
         @test 0.85 * 2^order < e[1] / e[2] < 1.15 * 2^order && 0.85 * 2^order < e[2] / e[3] < 1.15 * 2^order
     end
-    # no symbol: ETDRK2 is the explicit midpoint rule, ExpEuler explicit Euler; with U = t on a circle,
-    # L_t = 2πt, the midpoint rule integrates it exactly and Euler lags by 2π Σ h·t_n
-    for (scheme, L) in ((ETDRK2(), 2π * (1 + 0.3^2 / 2)), (ExpEuler(), 2π * (1 + 0.1 * (0.0 + 0.1 + 0.2))))
+    # no symbol: ETDRK2 is the explicit midpoint rule, ETDRK3 Heun's third-order method, ETDRK4 a fourth-order
+    # Runge–Kutta method, ExpEuler explicit Euler; with U = t on a circle, L_t = 2πt, all but Euler integrate it
+    # exactly and Euler lags by 2π Σ h·t_n
+    L2 = 2π * (1 + 0.3^2 / 2)
+    for (scheme, L) in ((ETDRK2(), L2), (ETDRK3(), L2), (ETDRK4(), L2), (ExpEuler(), 2π * (1 + 0.1 * (0.0 + 0.1 + 0.2))))
         X = evolve(ThetaLState(zeros(64), 2π, Vec2(0, -1)), (X, t) -> fill(t, 64), (0, 0.3); dt=0.1, scheme).curves[end]
         @test X.L ≈ L rtol = 1e-14
     end
@@ -91,7 +93,7 @@ end
     sd = q -> -q^4
     X1 = evolve(from_curve(θ -> (1 + 0.1cos(3θ)) .* (cos(θ), sin(θ)), 64), κss, (0, 0.005); dt=1e-5, symbol=sd,
                 Nmax=64).curves[end]
-    for (scheme, order) in ((ETDRK2(), 2), (ExpEuler(), 1))
+    for (scheme, order) in ((ETDRK2(), 2), (ETDRK3(), 3), (ETDRK4(), 4), (ExpEuler(), 1))
         ref = evolve(X1, κss, (0, 0.05); dt=2.5e-5, symbol=sd, Nmax=64, scheme).curves[end]
         e = map((4e-3, 2e-3, 1e-3)) do dt
             abs(evolve(X1, κss, (0, 0.05); dt, symbol=sd, Nmax=64, scheme).curves[end].L - ref.L)
@@ -126,16 +128,37 @@ end
         @printf("manufactured ellipse, symbol ×%.1f: errors %.2e %.2e %.2e, ratios %.2f %.2f\n", scale, e..., e[1] / e[2], e[2] / e[3])
         @test 3.4 < e[1] / e[2] < 4.6 && 3.4 < e[2] / e[3] < 4.6
     end
+    # the higher orders, on 512 points (on 256 the spatial error, 10⁻⁹, is reached at Δt = 0.005), whose transport
+    # limit is half that of 256. The symbols ×0 and ×0.5: with ×2 every mode sits near λ/σ = 0, the edge of the
+    # stability range, where |G| ≈ 1 at large steps; ETDRK2 survives that at Δt = 0.0025 here, ETDRK3 and ETDRK4 not
+    # even at 0.00125 (their growth there is faster)
+    X1 = from_curve(t -> Vec2(a(0) * cos(t), b(0) * sin(t)), 512; tol=1e-12)
+    for (scheme, order, dts) in ((ETDRK3(), 3, (0.005, 0.0025, 0.00125)), (ETDRK4(), 4, (0.0075, 0.00375, 0.001875))),
+        scale in (0.0, 0.5)
+        e = map(dts) do dt
+            X = evolve(X1, U, (0, T); dt, symbol=q -> -scale * q, Nmax=512, scheme).curves[end]
+            maximum(x -> (r = level(x, T); abs(r[1]) / r[3]), curve_points(X))
+        end
+        @printf("manufactured ellipse, %s, symbol ×%.1f: errors %.2e %.2e %.2e, ratios %.2f %.2f\n", nameof(typeof(scheme)),
+                scale, e..., e[1] / e[2], e[2] / e[3])
+        @test 0.8 * 2^order < e[1] / e[2] < 1.25 * 2^order && 0.8 * 2^order < e[2] / e[3] < 1.25 * 2^order
+    end
 end
 
 @testset "the embedded error estimate" begin
-    # ETDRK2 against its embedded exponential Euler: O(Δt²) per step
+    # each scheme against its embedded solution of one order less: O(Δt^{q+1}) per step (ETDRK2 against exponential
+    # Euler, Δt²; ETDRK3, Δt³; ETDRK4, Δt⁴)
     A = [0.3 0.5; -0.4 -0.1]
     prob = CurveProblem([smooth_state(128)], field_velocity(x -> Vec2(A * x)); symbol=q -> -0.5q)
-    e = map((0.02, 0.01)) do dt
-        integ = init(prob, ETDRK2()); advance!(integ, dt); integ.stats.error_estimate
+    for scheme in (ETDRK2(), ETDRK3(), ETDRK4())
+        q = ThetaL.error_order(scheme)
+        e = map((0.04, 0.02)) do dt
+            integ = init(prob, scheme); advance!(integ, dt); integ.stats.error_estimate
+        end
+        @printf("embedded estimate, %s: %.2e %.2e, ratio %.2f (2^%d = %d)\n", nameof(typeof(scheme)), e..., e[1] / e[2],
+                q + 1, 2^(q + 1))
+        @test 0.85 * 2^(q + 1) < e[1] / e[2] < 1.15 * 2^(q + 1)
     end
-    @test 3.6 < e[1] / e[2] < 4.4
     integ = init(prob, ExpEuler()); advance!(integ, 0.01)
     @test isnan(integ.stats.error_estimate)
 end

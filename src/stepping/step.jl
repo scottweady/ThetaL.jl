@@ -5,7 +5,7 @@
 # once, and one at the end.
 #
 # Why: under a rigid motion φ̂_k (k ≠ 0) and L stay fixed and only the mean of φ moves (by Ωh); x₀ moves on the
-# rigid motion, which `_rigid_flow` integrates exactly; and the exponential weights keep a state at rest fixed with
+# rigid motion, which the step integrates exactly (`_X0Weights`); and the exponential weights keep a state at rest fixed with
 # a symbol present (e^{z}φ̂ − hϕ₁(z)σφ̂ = φ̂ with z = σh). So rigid translation and rotation are exact at any Δt.
 
 """
@@ -33,15 +33,13 @@ struct StepResult
 end
 
 # What one stage contributes to the step, for one curve: the explicit remainder R = θ_t − σφ̂ (half spectrum), L_t, and
-# the rigid motion as the coefficients of z′ = iΩz + a (complex x₀), and the deformation's drift d of x₀ with the rigid
-# rotation Θ the stage's state has turned through since the start of the step (d turns with the curve: e^{−iΘ}d is
-# the drift in the frame of the start).
+# the rigid motion, and the deformation's drift d of x₀ (U_d(0) n(0)) with the rotation Θ the stage's state has turned
+# through since the start of the step, for the step of x₀ (`_x0_step`).
 struct _StageRecord
     R::Vector{ComplexF64}
     Lt::Float64
     motion::RigidMotion
     Ω::Float64
-    a::ComplexF64
     d::ComplexF64
     Θ::Float64
 end
@@ -62,20 +60,84 @@ function _stage_record(X::ThetaLState, U::Vector{Float64}, σ::Vector{Float64}, 
         R[j] -= σ[j] * φh[j]
     end
     _give!(w, Ud)
-    V, xc = motion.translation, motion.center
-    a = complex(V[1], V[2]) - im * Ω * complex(xc[1], xc[2])
-    _StageRecord(R, Lt, motion, Ω, a, complex(drift[1], drift[2]), Θ)
+    _StageRecord(R, Lt, motion, Ω, complex(drift[1], drift[2]), Θ)
 end
 
 # the material tangential velocity of curve c, if the evaluation gave one (a problem with fields transported along the
 # curves requires it)
 _curve_W(aux::_Aux, c::Int) = aux.W === nothing ? nothing : aux.W[c]
 
+# The step of x₀ (complex z): z′ = iΩ(t)(z − x_c(t)) + V(t) + d(t), the rigid motion at x₀ plus the deformation's
+# drift. With Θ(t) = ∫Ω the rotation since the start of the step and ζ = z − c₁ (c₁ the start's center),
+#   ζ(t) = e^{iΘ(t)} [ζ₀ + ∫₀ᵗ e^{−iΘ(s)} (g(s) + d(s)) ds],   g = V + iΩ(c₁ − x_c),
+# the scheme applied to Θ and the bracket w (Θ′ = Ω, w′ = e^{−iΘ}(g + d)) with its weights at z = 0 (`W0`, as for L):
+# Θ is then the same as the turn of the mean of φ, so x₀ turns exactly as the tangent angles do (a noisy Ω near a
+# circle only slides the points along the curve). At the stages that is all: their values must be the scheme's own,
+# or its order conditions fail (a velocity that depends on where the curve is, a vortex, feels x₀ at every stage).
+# At the end (and in the embedded solution) the rigid part is also made exact: its integrand is e^{−iΩ̄s} G(s),
+# G = e^{−i(Θ − Ω̄s)} g, Ω̄ = Θ/h the mean rate, constant (G₁) under a constant rigid motion, and that part is
+# integrated exactly, ∫₀ʰ e^{−iΩ̄s} ds = h ϕ₁(−iΩ̄h), the rest with the weights. The change from the plain weights is
+# the quadrature error of e^{−iΩ̄s}, O(h^{p+1}): the order is kept, and a rigid motion is exact at any Δt (its field
+# is the same at every stage wherever the stage puts the curve, so the stages need not be exact).
+#
+# The schemes of order 2 or less (ETDRK2, ExpEuler, Lawson2) keep the older, simpler step instead: x₀ on the rigid
+# motion averaged over the stages, z′ = iΩ̄z + ā, integrated exactly (`_rigid_flow`), plus the drift turned with the
+# curve. It is second order, enough for them, and kinder to an ill-conditioned rotation fit: on a curve that starts
+# round (the vortex wind-up from a disk) Ω changes fast from stage to stage, and the step above, of the scheme's
+# order where Ω is well determined, then gives ETDRK2 three times the error.
+struct _X0Weights
+    Ω::Float64
+    c::Vec2
+    averaged::Bool
+end
+_x0_weights(scheme::OneStepScheme, first::_StageRecord) =
+    _X0Weights(first.Ω, first.motion.center, _averaged_x0(scheme))
+_averaged_x0(::OneStepScheme) = true
+_averaged_x0(::Union{ETDRK3,ETDRK4}) = false
+
 # x₀ after a time h on z′ = iΩz + a (exact for constant Ω, a): z ← e^{iΩh} z + h ϕ₁(iΩh) a
 function _rigid_flow(x0::Vec2, Ω::Float64, a::ComplexF64, h::Float64)
     z = complex(x0[1], x0[2])
     w = cis(Ω * h) * z + h * _ϕ12(complex(0.0, Ω * h))[1] * a
     Vec2(real(w), imag(w))
+end
+
+# the averaged step: the stages' rigid motions averaged with the weights (they sum to c), z′ = iΩz + a with
+# a = V − iΩx_c, plus the drifts in the frame of the start turned with the curve: z′ = iΩz + a + e^{iΩt}D/c
+function _x0_averaged(X::ThetaLState, w0::Vector{Vector{Float64}}, rec::Vector{_StageRecord}, m::Int, c::Float64,
+                      h::Float64)
+    Ω = 0.0; a = 0.0im; D = 0.0im
+    for k in 1:m
+        w = w0[k][1]; r = rec[k]; V = r.motion.translation; xc = r.motion.center
+        ak = complex(V[1], V[2]) - im * r.Ω * complex(xc[1], xc[2])
+        Ω += (w / c) * r.Ω; a += (w / c) * ak
+        D += w * cis(-r.Θ) * r.d
+    end
+    x0 = _rigid_flow(X.x0, Ω, a, c * h); Θ = Ω * c * h; δ = h * cis(Θ) * D
+    x0 + Vec2(real(δ), imag(δ)), Θ
+end
+# x₀ after the fraction c of the step (weights w0 per record at z = 0, nodes the records' cᵢ), and the rotation Θ;
+# `exact`: the end's exact rigid part (not at the stages)
+function _x0_step(X::ThetaLState, x::_X0Weights, w0::Vector{Vector{Float64}}, nodes, rec::Vector{_StageRecord},
+                  m::Int, c::Float64, h::Float64, exact::Bool)
+    x.averaged && return _x0_averaged(X, w0, rec, m, c, h)
+    c1 = complex(x.c[1], x.c[2]); Θ = 0.0
+    for k in 1:m
+        Θ += h * w0[k][1] * rec[k].Ω
+    end
+    Ω̄ = c > 0 ? Θ / (c * h) : x.Ω                          # the mean rotation rate over the stretch
+    G1 = 0.0im; acc = 0.0im
+    for k in 1:m
+        r = rec[k]; V = r.motion.translation; xc = r.motion.center
+        g = complex(V[1], V[2]) + im * r.Ω * (c1 - complex(xc[1], xc[2]))
+        k == 1 && (G1 = g)                                  # (Θ₁ = 0, c₁ = 0: G₁ = g₁)
+        acc += w0[k][1] * cis(-r.Θ) * (g + r.d)             # the plain weights: e^{−iΘₖ}(gₖ + dₖ)
+        exact && (acc -= w0[k][1] * cis(-Ω̄ * nodes[k] * h) * G1)
+    end
+    I = h * acc
+    exact && (I += c * h * _ϕ12(complex(0.0, -Ω̄ * c * h))[1] * G1)   # the constant part exactly
+    ζ = cis(Θ) * (complex(X.x0[1], X.x0[2]) - c1 + I)
+    Vec2(real(ζ) + x.c[1], imag(ζ) + x.c[2]), Θ
 end
 
 # The weights of a step for one curve, per mode, as vectors over the half spectrum (z = σ_k h is fixed for the
@@ -137,12 +199,12 @@ _store_rows!(A::Vector{Vector{Vector{Float64}}}, j::Int, t::Tuple, i::Int) =
     (_store!(A[i], j, first(t)); _store_rows!(A, j, Base.tail(t), i + 1))
 
 # The state reached from `X` (half spectrum φh) with stage records `rec[1:m]`, over the time c·h: the weights `E`
-# (e^{cz} per mode) and `W[k]` (per record, per mode), and `W0[k]` the same at z = 0, for L and x₀ (they sum to c:
-# the rigid motion averaged over the stages). Writes the filtered φ̂ into `out` (a half spectrum; the coefficients
-# of k = 0 and N/2 made real, as those of a real function are) and returns it, L and x₀. `c = 1` is the end.
+# (e^{cz} per mode) and `W[k]` (per record, per mode), `W0[k]` the same at z = 0, for L and x₀ (`_x0_step`). Writes
+# the filtered φ̂ into `out` (a half spectrum; the coefficients of k = 0 and N/2 made real, as those of a real
+# function are) and returns it, L, x₀ and the rotation Θ. `c = 1` is the end.
 function _combine!(out::Vector{ComplexF64}, X::ThetaLState, φh::Vector{ComplexF64}, E::Vector{Float64},
                    W::Vector{Vector{Float64}}, W0::Vector{Vector{Float64}}, filt::Vector{Float64},
-                   rec::Vector{_StageRecord}, m::Int, c::Float64, h::Float64)
+                   rec::Vector{_StageRecord}, m::Int, c::Float64, h::Float64, x::_X0Weights, nodes, exact::Bool)
     n = length(φh); N = length(X.φ)
     for j in 1:n
         acc = 0.0im
@@ -152,15 +214,12 @@ function _combine!(out::Vector{ComplexF64}, X::ThetaLState, φh::Vector{ComplexF
         out[j] = (E[j] * φh[j] + h * acc) * filt[j]
     end
     out[1] = real(out[1]); iseven(N) && (out[n] = real(out[n]))
-    Lacc = 0.0; Ω = 0.0; a = 0.0im; D = 0.0im
+    Lacc = 0.0
     for k in 1:m
-        w = W0[k][1]
-        Lacc += w * rec[k].Lt; Ω += (w / c) * rec[k].Ω; a += (w / c) * rec[k].a
-        D += w * cis(-rec[k].Θ) * rec[k].d                 # the drifts in the frame of the start
+        Lacc += W0[k][1] * rec[k].Lt
     end
-    # x₀ on the rigid motion, plus the deformation's drift turned with the curve: z′ = iΩz + a + e^{iΩt}D/c
-    x0 = _rigid_flow(X.x0, Ω, a, c * h); Θ = Ω * c * h; δ = h * cis(Θ) * D
-    out, X.L + h * Lacc, x0 + Vec2(real(δ), imag(δ)), Θ
+    x0, Θ = _x0_step(X, x, W0, nodes, rec, m, c, h, exact)
+    out, X.L + h * Lacc, x0, Θ
 end
 
 # The state with half spectrum φh, length L, point x0 and metric (shared: never changed), φh kept as its cached
@@ -245,7 +304,8 @@ Base.@nospecializeinfer function _thetaL_step(scheme::OneStepScheme, problem::Cu
     # the start: filter, frozen symbol and the step's weights, Fourier φ and the first stage's record, per curve
     filt = Vector{Vector{Float64}}(undef, n); σ = similar(filt); φh = Vector{Vector{ComplexF64}}(undef, n)
     W = Vector{_StepWeights}(undef, n); W0 = _step_weights(scheme, [0.0], h)      # (W0: the weights at z = 0)
-    rec = [Vector{_StageRecord}(undef, ns) for _ in 1:n]; Θ = [zeros(ns) for _ in 1:n]   # (Θ: each stage's rotation)
+    rec = [Vector{_StageRecord}(undef, ns) for _ in 1:n]; X0W = Vector{_X0Weights}(undef, n)   # (X0W: for x₀)
+    Θ = [zeros(ns) for _ in 1:n]                                                 # (each stage's rotation)
     for c in 1:n
         N = length(states[c].φ)
         filt[c] = _cached_filter(N, scheme.filter)
@@ -254,6 +314,7 @@ Base.@nospecializeinfer function _thetaL_step(scheme::OneStepScheme, problem::Cu
         φh[c] = _phihat(states[c])
         rec[c][1] = _stage_record(states[c], U[c], σ[c], filt[c], problem.rigid, T === nothing ? nothing : T[c], 0.0,
                                   _curve_W(aux, c))
+        X0W[c] = _x0_weights(scheme, rec[c][1])
     end
     carried && _barrier(_carried_records!)(cs, problem, 1, states, rec, aux)
 
@@ -263,8 +324,8 @@ Base.@nospecializeinfer function _thetaL_step(scheme::OneStepScheme, problem::Cu
         stage_states = Vector{ThetaLState}(undef, n)
         for c in 1:n
             N = length(states[c].φ)
-            φi, Li, x0i, Θ[c][i] = _combine!(Vector{ComplexF64}(undef, N ÷ 2 + 1), states[c], φh[c], W[c].E[i], W[c].A[i],
-                                    W0.A[i], filt[c], rec[c], i - 1, nodes[i], h)
+            φi, Li, x0i, Θ[c][i] = _combine!(Vector{ComplexF64}(undef, N ÷ 2 + 1), states[c], φh[c], W[c].E[i],
+                                             W[c].A[i], W0.A[i], filt[c], rec[c], i - 1, nodes[i], h, X0W[c], nodes, false)
             Li > 0 || return reject(:nonpositive_length, NaN, evaluations)
             stage_states[c] = _state_from_spectrum(φi, N, Li, x0i, states[c].metric)   # (the step keeps the metric)
         end
@@ -289,12 +350,12 @@ Base.@nospecializeinfer function _thetaL_step(scheme::OneStepScheme, problem::Cu
     end_states = Vector{ThetaLState}(undef, n); err = has_error_estimate(scheme) ? 0.0 : NaN
     for c in 1:n
         N = length(states[c].φ); w = _work(N)
-        φn, Ln, x0n, _ = _combine!(Vector{ComplexF64}(undef, w.n), states[c], φh[c], W[c].E[ns+1], W[c].b, W0.b, filt[c],
-                                rec[c], ns, 1.0, h)
+        φn, Ln, x0n, _ = _combine!(Vector{ComplexF64}(undef, w.n), states[c], φh[c], W[c].E[ns+1], W[c].b, W0.b,
+                                   filt[c], rec[c], ns, 1.0, h, X0W[c], nodes, true)
         Ln > 0 || return reject(:nonpositive_length, NaN, evaluations)
         if has_error_estimate(scheme)
             φe, Le, x0e, _ = _combine!(_take_h(w), states[c], φh[c], W[c].E[ns+1], W[c].b̂, W0.b̂, filt[c], rec[c], ns,
-                                    1.0, h)
+                                       1.0, h, X0W[c], nodes, true)
             for j in eachindex(φe)
                 φe[j] = φn[j] - φe[j]
             end

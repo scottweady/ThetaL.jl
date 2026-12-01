@@ -66,6 +66,8 @@ StepFailure
 ```@docs
 OneStepScheme
 ETDRK2
+ETDRK3
+ETDRK4
 ExpEuler
 SpectralFilter
 noise_cutoff
@@ -80,6 +82,7 @@ For scheme authors (not exported; see [Adding a scheme](@ref)):
 ThetaL.stage_nodes
 ThetaL.scheme_weights
 ThetaL.has_error_estimate
+ThetaL.error_order
 ThetaL.with_filter
 ThetaL.evaluations_per_step
 ```

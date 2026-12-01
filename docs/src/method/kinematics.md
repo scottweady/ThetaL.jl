@@ -49,7 +49,7 @@ U = U_{\mathrm{rig}} + U_d, \qquad U_{\mathrm{rig}} = V \cdot n - \Omega\, (x - 
 where the translation ``V`` and rotation rate ``\Omega`` about the center ``x_c`` (the mean of the grid points) give
 the rigid normal velocity closest to ``U`` on the grid (least squares; `rigid_part`). The rigid part moves the
 curve without moving the points along it: it adds ``\Omega`` to ``\theta_t`` and carries ``x_0`` on the rigid
-motion, ``z' = i\Omega z + a`` in complex form, which the step integrates exactly. The deformation ``U_d`` goes
+motion, which the step integrates exactly ([The step of x₀](@ref)). The deformation ``U_d`` goes
 through the equations above; it moves ``x_0`` by ``d = U_d(0)\, n(0)``, a velocity of the curve that turns with
 it, so each stage's ``d`` is taken back to the frame of the start of the step (``e^{-i\Theta} d``, ``\Theta`` the
 rotation that stage's state has made), combined with the scheme's weights, and turned with the step's rotation.

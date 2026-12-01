@@ -104,6 +104,18 @@ end
     @printf("evolve, adaptive: error %.2e in %d steps (errtol 1e-4), %.2e in %d steps (1e-6)\n", e[1]..., e[2]...)
     @test e[1][1] < 1e-4 && e[2][1] < 1e-6                         # 1.3e-5, 1.3e-7
     @test 30 < e[1][1] / e[2][1] < 300 && 5 < e[2][2] / e[1][2] < 20 # 99; 584/60
+    # the higher orders, in fewer steps (the step ∝ errtol^{1/(q+1)}): ETDRK3 within errtol; ETDRK4 within a few times
+    # it (its embedded solution shares its nodes 0, ½, 1, so the estimate sees the stages' errors but not all of the
+    # quadrature's: 4e-6 here)
+    n = map((ETDRK3(), ETDRK4())) do scheme
+        sol = evolve(star, U, (0, T); adaptive=true, errtol=1e-6, symbol=q -> -q^2, scheme)
+        X = sol.curves[end]; Xr = ref.curves[end]
+        err = max(maximum(abs, X.φ .- Xr.φ), abs(X.L - Xr.L) / Xr.L, norm(X.x0 - Xr.x0) / Xr.L)
+        @printf("evolve, adaptive, %s: error %.2e in %d steps (errtol 1e-6)\n", nameof(typeof(scheme)), err, sol.steps)
+        @test err < (scheme isa ETDRK4 ? 1e-5 : 1e-6) && sol.rejections <= 5
+        sol.steps
+    end
+    @test n[2] < n[1] < e[2][2]
     # no estimate, no control; no dt, no run
     @test_throws ArgumentError evolve(star, U, (0, T); adaptive=true, scheme=ExpEuler(), symbol=q -> -q^2)
     @test_throws ArgumentError evolve(star, U, (0, T); symbol=q -> -q^2)
