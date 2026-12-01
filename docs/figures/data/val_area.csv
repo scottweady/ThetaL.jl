@@ -1,0 +1,21 @@
+problem,scheme,step,error
+mean curvature flow,ETDRK2,0.1,0.0010027438040674669
+mean curvature flow,ExpEuler,0.1,0.08257075039554129
+mean curvature flow,ETDRK2,0.05,0.0003556493917452718
+mean curvature flow,ExpEuler,0.05,0.04324084495278491
+mean curvature flow,ETDRK2,0.025,0.00010869888702394997
+mean curvature flow,ExpEuler,0.025,0.022286514642003468
+mean curvature flow,ETDRK2,0.0125,3.0525244309505626e-5
+mean curvature flow,ExpEuler,0.0125,0.011276674503514205
+mean curvature flow,ETDRK2,0.00625,9.361228585886362e-6
+mean curvature flow,ExpEuler,0.00625,0.005678471876282791
+surface diffusion,ETDRK2,0.001,0.0001862197491310621
+surface diffusion,ExpEuler,0.001,0.04539910418198792
+surface diffusion,ETDRK2,0.0005,4.208963266704151e-5
+surface diffusion,ExpEuler,0.0005,0.022088580134830848
+surface diffusion,ETDRK2,0.00025,1.0740333690532865e-5
+surface diffusion,ExpEuler,0.00025,0.010882655314455193
+surface diffusion,ETDRK2,0.000125,2.824835787955802e-6
+surface diffusion,ExpEuler,0.000125,0.005399713710064473
+surface diffusion,ETDRK2,6.25e-5,7.360931714874866e-7
+surface diffusion,ExpEuler,6.25e-5,0.002689302414676966

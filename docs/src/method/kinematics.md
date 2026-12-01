@@ -69,6 +69,56 @@ velocity ``u = U n + W\tau`` instead: ``V`` the mean of ``u`` and
 material. `CurveProblem(...; rigid = :translation)` takes out the translation only; `rigid = :none` gives the plain
 Hou–Lowengrub–Shelley step.
 
+## Adaptive meshing
+
+Equal arclength spends as many points on the flat flank of a finger as on its tip. The points can instead be spaced
+by a metric ``m(\alpha) > 0`` of mean 1 (the state's `metric`):
+
+```math
+s_\alpha = \frac{L}{2\pi}\, m(\alpha), \qquad x(\alpha) = x_0 + \frac{L}{2\pi} \int_0^\alpha m\,(\cos\theta, \sin\theta) \, d\alpha'.
+```
+
+Within a step ``m`` is fixed. Since ``s_{\alpha,t} = T_\alpha + U\theta_\alpha``, keeping ``s_\alpha/L = m/2\pi``
+asks for
+
+```math
+T_\alpha = \frac{L_t}{2\pi}\, m - U \theta_\alpha, \qquad L_t = \int_0^{2\pi} U \theta_\alpha \, d\alpha,
+```
+
+and ``\theta_t = (T\theta_\alpha - U_\alpha)/s_\alpha`` as before, now divided by ``s_\alpha`` on the grid. Everything
+else that used ``s_\alpha = L/2\pi`` uses ``(L/2\pi) m``: the curvature, ``\partial_s``, the points, the area,
+the rigid fit (least squares in arclength), the transport of fields. Quadrature on such a grid has the weights
+``s_\alpha \Delta\alpha = (L/N) m_j`` (`arclength_weights`), and a velocity that integrates along the curve must use
+them. Rigid motion stays exact. On a uniform grid (`metric = nothing`) the code computes exactly what it did before.
+
+Mode ``k`` now has wavenumber ``k/s_\alpha``, which varies along the curve: the stiffness is no longer diagonal in
+``k``. The symbol is frozen at the finest spacing, ``q = 2\pi|k|/(L \min m)``, the largest rate on the curve, which
+the exponential step tolerates overstating elsewhere ([Limits](@ref)).
+
+Between steps the curve is resampled onto a new metric that equidistributes a point density ``w``: the new points
+``\alpha'_j`` satisfy ``\int_0^{\alpha'_j} w\, ds \propto j``, so ``s_{\alpha'} \propto 1/w`` (`remesh`; the new
+points are found by Newton's method on the trigonometric interpolant, and ``\phi``, the velocity and any fields are
+interpolated there; ``L`` and ``x_0`` do not change). The default density (`AdaptiveMesh`) is
+
+```math
+w = \sqrt{1 + (\varepsilon\kappa L/2\pi)^2},
+```
+
+the arclength of the curve in arclength and tangent angle together, compressed to a largest-to-smallest ratio
+`max_ratio`. Each spacing then holds the same combination of length and turning, and a circle stays at equal
+arclength. The new ``\phi`` and ``m`` are the old functions composed with the map, and where the points are sparse
+the map compresses them. Near an inflection point the density changes quickly and has branch points close to the
+real axis, so a strong clustering can need more modes than the curve did. The density is therefore smoothed (a
+Gaussian on ``\log w``, which makes it entire) just enough for the result to stay resolved
+(`spectral_tail`, which counts the metric, at most that of the curve or tol/100). Once resolved, a remeshed curve
+usually needs far fewer points than at equal arclength: an 8:1 ellipse is resolved to about 10⁻⁸ on 256 points at a
+ratio of 8, against 2048 at equal arclength.
+
+`evolve(…; mesh = AdaptiveMesh())` remeshes every curve at the start, starts a parametrized curve on the fewest
+points that resolve it remeshed, and remeshes again after a step that has moved the spacing from the target by
+more than `threshold` (a factor 1.5 by default). In practice that is once in tens to hundreds of steps.
+`remesh!(integ, c, target)` does the same by hand.
+
 ## The velocity of the tracked points
 
 A bulk mesh that follows the grid points needs their velocity, not only its normal part: `frame_velocity(X, U)`

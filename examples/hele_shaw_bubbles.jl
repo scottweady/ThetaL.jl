@@ -42,7 +42,7 @@ function hele_shaw(Xs, t)
     blocks = let e = cumsum(length.(Xs)); [e[k]-length(Xs[k])+1:e[k] for k in 1:nb] end
     z = [complex(x...) for X in Xs for x in curve_points(X)]
     τ = reduce(vcat, [cis.(tangent_angles(X)) for X in Xs])
-    w = reduce(vcat, [fill(perimeter(X) / length(X), length(X)) for X in Xs])   # trapezoidal weights, ds
+    w = reduce(vcat, arclength_weights.(Xs))           # trapezoidal weights, ds
     c = source_point.(Xs)
     n = length(z)
 
@@ -100,7 +100,7 @@ function watch(integ)
     min_distance(integ.states) < gap ? :stop : nothing
 end
 sol = evolve(Xs, hele_shaw, (0, T);
-             dt=(Xs, t) -> cfl * minimum(X -> perimeter(X) / length(X), Xs) / umax[], symbol=q -> -S * q^3,
+             dt=(Xs, t) -> cfl * minimum(X -> minimum(arclength_weights(X)), Xs) / umax[], symbol=q -> -S * q^3,
              callback=watch, tol=1e-6, Nmax=512, saveat=T / 12, verbose=true)
 
 # each bubble's area grows at its own J: a check on the velocity and on the pressures P_k

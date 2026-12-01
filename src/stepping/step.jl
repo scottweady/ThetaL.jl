@@ -163,16 +163,18 @@ function _combine!(out::Vector{ComplexF64}, X::ThetaLState, φh::Vector{ComplexF
     out, X.L + h * Lacc, x0 + Vec2(real(δ), imag(δ)), Θ
 end
 
-# The state with half spectrum φh, length L and point x0, φh kept as its cached spectrum
-function _state_from_spectrum(φh::Vector{ComplexF64}, N::Int, L::Float64, x0::Vec2)
+# The state with half spectrum φh, length L, point x0 and metric (shared: never changed), φh kept as its cached
+# spectrum
+function _state_from_spectrum(φh::Vector{ComplexF64}, N::Int, L::Float64, x0::Vec2,
+                              metric::Union{Nothing,Vector{Float64}})
     w = _work(N); c = copyto!(_take_h(w), φh)
     φ = _irfft!(w, Vector{Float64}(undef, N), c); _give!(w, c)
-    ThetaLState(φ, L, x0, _StateCache(φh, nothing, nothing))
+    ThetaLState(φ, L, x0, metric, _StateCache(φh, nothing, nothing))
 end
 
 # The same, with the mean of φ brought back to (−π, π] (a full turn changes nothing; the cached spectrum too)
-function _wrapped_state(φh::Vector{ComplexF64}, N::Int, L::Float64, x0::Vec2)
-    X = _state_from_spectrum(φh, N, L, x0); φ = X.φ
+function _wrapped_state(φh::Vector{ComplexF64}, N::Int, L::Float64, x0::Vec2, metric::Union{Nothing,Vector{Float64}})
+    X = _state_from_spectrum(φh, N, L, x0, metric); φ = X.φ
     n = round(sum(φ) / (2π * N))
     if n != 0                                    # (X is not yet shared: changing it here is safe)
         for j in 1:N
@@ -264,7 +266,7 @@ Base.@nospecializeinfer function _thetaL_step(scheme::OneStepScheme, problem::Cu
             φi, Li, x0i, Θ[c][i] = _combine!(Vector{ComplexF64}(undef, N ÷ 2 + 1), states[c], φh[c], W[c].E[i], W[c].A[i],
                                     W0.A[i], filt[c], rec[c], i - 1, nodes[i], h)
             Li > 0 || return reject(:nonpositive_length, NaN, evaluations)
-            stage_states[c] = _state_from_spectrum(φi, N, Li, x0i)
+            stage_states[c] = _state_from_spectrum(φi, N, Li, x0i, states[c].metric)   # (the step keeps the metric)
         end
         fi, yi = carried ? _barrier(_carried_stage!)(cs, i, h, filt, stage_states) : (_NO_FIELDS, nothing)
         ev = Evaluation(t + nodes[i] * h, :stage, i, nodes[i], h, attempt, ids, tags, topology, states,
@@ -300,7 +302,7 @@ Base.@nospecializeinfer function _thetaL_step(scheme::OneStepScheme, problem::Cu
             err = max(err, maximum(abs, dφ), abs(Ln - Le) / Ln, sqrt(sum(abs2, x0n - x0e)) / Ln)
             _give!(w, φe, dφ)
         end
-        end_states[c] = _wrapped_state(φn, N, Ln, x0n)
+        end_states[c] = _wrapped_state(φn, N, Ln, x0n, states[c].metric)
     end
     fn = fields; yn = bulk
     if carried

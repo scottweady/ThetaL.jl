@@ -8,7 +8,8 @@ const CHECKPOINT_FORMAT = 1
     checkpoint(integ) -> NamedTuple
 
 The state of the run as plain data: `format` (a version number), `t`, per curve `phi`, `phi_spectrum` (the half
-spectrum of φ the step works with, so that a restart continues bit for bit), `length`, `x0` (as `[x, y]`), `U` (or
+spectrum of φ the step works with, so that a restart continues bit for bit), `length`, `x0` (as `[x, y]`), `metric`
+(per curve `nothing` at equal arclength, or the vector m of a remeshed curve), `U` (or
 `nothing`), `ids`, `tags`, `topology`, `next_id`, the `scheme` (`type`, `filter_order`, `filter_cutoff`, resolved),
 the `stats` counts, and the state carried with the curves: `fields` (a named tuple, one vector per curve each),
 `bulk`, and with U the evaluation's `W`, `rates` and `ydot`. Restart with `init(problem, scheme; from = checkpoint)`; a checkpoint without
@@ -20,6 +21,7 @@ function checkpoint(integ::ThetaLIntegrator)
        phi=[copy(X.φ) for X in integ.states], phi_spectrum=[copy(_phihat(X)) for X in integ.states],
        length=[X.L for X in integ.states],
        x0=[[X.x0[1], X.x0[2]] for X in integ.states],
+       metric=Union{Nothing,Vector{Float64}}[X.metric === nothing ? nothing : copy(X.metric) for X in integ.states],
        U=integ.U === nothing ? nothing : [copy(u) for u in integ.U],
        ids=copy(integ.ids), tags=copy(integ.tags), topology=integ.topology, next_id=integ.next_id,
        scheme=(; type=string(nameof(typeof(integ.scheme))), filter_order=f.order, filter_cutoff=f.cutoff),
@@ -34,8 +36,9 @@ end
 
 function _init_from_checkpoint(problem::CurveProblem, scheme::OneStepScheme, cp, tol::Float64, Nmax::Int)
     cp.format == CHECKPOINT_FORMAT || throw(ArgumentError("checkpoint format $(cp.format); this ThetaL reads $CHECKPOINT_FORMAT"))
-    states = ThetaLState[ThetaLState(Vector{Float64}(cp.phi[c]), Float64(cp.length[c]), Vec2(cp.x0[c][1], cp.x0[c][2]))
-                         for c in eachindex(cp.phi)]
+    metric(c) = haskey(cp, :metric) && cp.metric[c] !== nothing ? Vector{Float64}(cp.metric[c]) : nothing
+    states = ThetaLState[ThetaLState(Vector{Float64}(cp.phi[c]), Float64(cp.length[c]), Vec2(cp.x0[c][1], cp.x0[c][2]),
+                                     metric(c), _StateCache()) for c in eachindex(cp.phi)]
     if haskey(cp, :phi_spectrum)                     # the spectra the run was using: the restart continues exactly
         for c in eachindex(states)
             states[c].cache.φh = Vector{ComplexF64}(cp.phi_spectrum[c])

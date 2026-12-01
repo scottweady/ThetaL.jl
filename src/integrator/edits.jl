@@ -1,7 +1,7 @@
 # Edits of the integrator's curves between steps. Because every curve's velocity may depend on every curve
 # (a coupled F), any change of a curve's geometry or of the set of curves invalidates the stored velocities of all
-# curves: the next `advance!` evaluates them first (`kind = :init`). Changing N (`double_grid!`, `halve_grid!`)
-# keeps the curve, so its velocity is interpolated instead. Every edit bumps `topology`. Fields on the curves
+# curves: the next `advance!` evaluates them first (`kind = :init`). Changing N (`double_grid!`, `halve_grid!`) or
+# the spacing of the points (`remesh!`) keeps the curve, so its velocity is interpolated instead. Every edit bumps `topology`. Fields on the curves
 # follow their curve: interpolated with it, resampled when it is replaced by one of another N, given (or taken from
 # the field's `init`) for an added curve, dropped with a removed one.
 #
@@ -53,6 +53,27 @@ function halve_grid!(integ::ThetaLIntegrator, c::Int)
     _map_curve!(halve_grid, integ, c)
     integ.topology += 1
     integ
+end
+
+"""
+    remesh!(integ, c, target = AdaptiveMesh())
+
+Curve `c` on the same N points respaced by `target` (`remesh`, to the integrator's `tol`: an `AdaptiveMesh`, a point
+density per grid point or a function `X -> density`, or `nothing` for equal arclength). The curve is kept, so its
+velocity (and W, the rates and its fields) is interpolated to the new points, not evaluated again.
+"""
+remesh!(integ::ThetaLIntegrator, c::Int, target=AdaptiveMesh()) =
+    (_remesh_curve!(integ, c, _target_density(target, integ.states[c])); integ)
+
+# the remesh of curve c to the density w; returns the smoothing level taken (−1: the curve kept as it was)
+function _remesh_curve!(integ::ThetaLIntegrator, c::Int, w::Vector{Float64})
+    Xn, a, level = _remesh_resolved(integ.states[c], w, integ.tol)
+    a === nothing && return level
+    _replace_curve(integ, c, Xn)
+    integ.U === nothing || (U = copy(integ.U); U[c] = _resample_at(U[c], a); integ.U = U)
+    _map_curve!(f -> _resample_at(f, a), integ, c)
+    integ.topology += 1
+    level
 end
 
 """

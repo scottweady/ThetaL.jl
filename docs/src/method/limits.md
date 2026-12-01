@@ -42,3 +42,10 @@ The rates are held for a step at the start-of-step length. A symbol that varies 
 frozen at a bound; stiffness that is not diagonal in ``k`` (variable coefficients, coupling between curves) cannot
 be expressed. `check_symbol` measures the rates of the velocity, globally and in windows along the curve
 (`windows = m`), and gives the step limit the symbol leaves ([Measuring the symbol](@ref)).
+
+On a remeshed curve the rates vary along it for the same reason: mode ``k`` has wavenumber ``k/s_\alpha``, and
+the symbol is frozen at the finest spacing ([Adaptive meshing](@ref)). That keeps the step stable but overstates
+the rates where the points are sparse, and the time error at a given Δt grows with the clustering ratio (second
+order still): in test/test_mesh.jl, curve shortening of an 8:1 ellipse runs on 256 points instead of 2048 with a
+ratio of 8, at about a hundred times the area error for the same step. `adaptive = true` lets the error estimate
+choose the step.

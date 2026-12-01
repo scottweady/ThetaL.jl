@@ -24,6 +24,22 @@ function _frame_tangential!(T::Vector{Float64}, X::ThetaLState, motion::RigidMot
     T
 end
 
+# v times s_α = (L/2π) m (or divided by it, `inverse`), in place: a density c per unit length to m = s_α c and back
+function _times_sα!(v::Vector{Float64}, X::ThetaLState, inverse::Bool)
+    if X.metric === nothing
+        s = inverse ? 2π / X.L : X.L / 2π
+        for j in eachindex(v)
+            v[j] *= s
+        end
+    else
+        sα = X.L / 2π
+        for j in eachindex(v)
+            v[j] = inverse ? v[j] / (sα * X.metric[j]) : v[j] * (sα * X.metric[j])
+        end
+    end
+    v
+end
+
 # The explicit remainder of a field at a stage (half spectrum, from the work arrays): values cv on curve X and the
 # spectrum ch of the variable advanced (m = s_α c for :density, c otherwise), the field's `transport`, the material
 # and frame tangential velocities Wt and T (unused for :none), the velocity's rate S (`nothing`: 0) and the field's
@@ -31,7 +47,7 @@ end
 function _field_record(X::ThetaLState, cv::Vector{Float64}, ch::Vector{ComplexF64}, transport::Symbol,
                        Wt::Union{Nothing,Vector{Float64}}, T::Union{Nothing,Vector{Float64}},
                        S::Union{Nothing,Vector{Float64}}, σ::Vector{Float64})
-    N = length(X.φ); w = _work(N); sα = X.L / 2π
+    N = length(X.φ); w = _work(N); sα = X.L / 2π                       # (times m_j on a non-uniform grid)
     g = _take_r(w); R = _take_h(w)
     for j in 1:N
         g[j] = S === nothing ? 0.0 : S[j]
@@ -39,7 +55,7 @@ function _field_record(X::ThetaLState, cv::Vector{Float64}, ch::Vector{ComplexF6
     if transport === :density                           # m_t = s_α S − ((W − T)c)_α
         flux = _take_r(w)
         for j in 1:N
-            flux[j] = (Wt[j] - T[j]) * cv[j]; g[j] *= sα
+            flux[j] = (Wt[j] - T[j]) * cv[j]; g[j] *= sα * _mj(X, j)
         end
         _rfft!(w, R, g); F = _rfft!(w, _take_h(w), flux)
         for j in eachindex(R)
@@ -50,7 +66,7 @@ function _field_record(X::ThetaLState, cv::Vector{Float64}, ch::Vector{ComplexF6
     elseif transport === :material
         cα = _irfft!(w, _take_r(w), _dα_half!(copyto!(_take_h(w), ch), N))
         for j in 1:N
-            g[j] -= (Wt[j] - T[j]) * cα[j] / sα
+            g[j] -= (Wt[j] - T[j]) * cα[j] / (sα * _mj(X, j))
         end
         _rfft!(w, R, g); _give!(w, cα)
     else
@@ -153,7 +169,7 @@ function _carried_start(scheme::OneStepScheme, problem::CurveProblem, states::Ve
         N = length(states[c].φ)
         σf[f][c] = _curve_rates(problem.fields[f].symbol, states[c], _work(N).absk)
         Wf[f][c] = _step_weights(scheme, σf[f][c], h, _work(N))
-        chf[f][c] = _rfft(density[f] ? fields[f][c] .* (states[c].L / 2π) : fields[f][c])   # m = s_α c, or c
+        chf[f][c] = _rfft(density[f] ? _times_sα!(copy(fields[f][c]), states[c], false) : fields[f][c])  # s_α c, or c
     end
     hasbulk = problem.bulk !== nothing
     σy = hasbulk ? (problem.bulk.symbol === nothing ? zeros(length(bulk)) : problem.bulk.symbol) : Float64[]
@@ -188,7 +204,7 @@ function _carried_stage!(cs::_CarriedStep, i::Int, h::Float64, filt::Vector{Vect
         chi[f][c] = _combine_field!(Vector{ComplexF64}(undef, N ÷ 2 + 1), cs.chf[f][c], W.E[i], W.A[i],
                                     cs.recf[f][c], i - 1, h, filt[c], N)
         fi[f][c] = _irfft(chi[f][c], N)
-        cs.density[f] && (fi[f][c] .*= 2π / states[c].L)
+        cs.density[f] && _times_sα!(fi[f][c], states[c], true)
     end
     yi = cs.Wy === nothing ? nothing :
          _combine_bulk!(similar(cs.bulk), cs.bulk, cs.Wy.E[i], cs.Wy.A[i], cs.recy, i - 1, h)
@@ -206,11 +222,11 @@ function _carried_end(cs::_CarriedStep, scheme::OneStepScheme, h::Float64, filt:
     for f in 1:nf, c in 1:n
         N = length(states[c].φ); w = _work(N); W = cs.Wf[f][c]
         cn = _combine_field!(_take_h(w), cs.chf[f][c], W.E[ns+1], W.b, cs.recf[f][c], ns, h, filt[c], N)
-        fn[f][c] = _irfft(cn, N); s = cs.density[f] ? 2π / states[c].L : 1.0
-        s == 1.0 || (fn[f][c] .*= s)
+        fn[f][c] = _irfft(cn, N)
+        cs.density[f] && _times_sα!(fn[f][c], states[c], true)
         if est
             ce = _combine_field!(_take_h(w), cs.chf[f][c], W.E[ns+1], W.b̂, cs.recf[f][c], ns, h, filt[c], N)
-            de = _irfft!(w, _take_r(w), ce); s == 1.0 || (de .*= s)
+            de = _irfft!(w, _take_r(w), ce); cs.density[f] && _times_sα!(de, states[c], true)
             err = max(err, _rel_diff(fn[f][c], de))
             _give!(w, ce, de)
         end

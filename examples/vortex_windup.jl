@@ -10,6 +10,6 @@ X = ξ -> (1.0 + 0.5cos(ξ), 0.5sin(ξ))
 U(X, t) = velocity_components(X, [ω(hypot(x...)) .* (-x[2], x[1]) for x in curve_points(X)])[1]
 
 T = 10.0
-sol = evolve(X, U, (0, T); dt=(X, t) -> 0.5perimeter(X) / length(X),   # Δt ∝ arclength spacing / |u|, |u| < 1
+sol = evolve(X, U, (0, T); dt=(X, t) -> 0.5minimum(arclength_weights(X)),   # Δt ∝ arclength spacing / |u|, |u| < 1
              saveat=T / 20, verbose=true)
 dotplot(sol; animate=true)

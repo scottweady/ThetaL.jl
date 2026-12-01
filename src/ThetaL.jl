@@ -12,6 +12,12 @@ equal-arclength parameter (s_α = L/2π), sampled at N equispaced α. The state 
 the length L and the point x₀ = x(α = 0). A state is made from any parametrization of the curve (`from_curve`,
 spectral) or from points already at equal arclength (`from_arclength_samples`).
 
+Adaptive meshing: the points may instead be spaced by a metric m(α) > 0 of mean 1 (the state's `metric`),
+s_α = (L/2π) m, clustered where m is small. The step keeps m: T_α = L_t m/2π − U θ_α, and θ_t as below with this
+s_α; the symbol is frozen at the finest spacing, q = 2π|k|/(L min m). Between steps `remesh` resamples the curve onto
+a metric that equidistributes a point density (`AdaptiveMesh`: from the curvature, by default); `evolve(…; mesh)`
+does so as the curve changes. A velocity that integrates along the curve uses `arclength_weights(X)`.
+
 Conventions: τ = (cos θ, sin θ), outward normal n = (sin θ, −cos θ), κ = θ_s. The points move with
 x_t = U n + T τ (U the given normal velocity, T chosen to keep equal arclength):
   L_t = ∫₀^{2π} U θ_α dα,    T_α = L_t/2π − U θ_α,  T(0) = 0,
@@ -31,7 +37,8 @@ Code map (src/):
   scratch vectors per N, kept per task).
 - Each state caches what is computed from it more than once (its half spectrum, θ_α, its points); the step makes
   its states with their spectra, so a step needs five real FFTs per stage, and one complex pair per new state.
-- `curves/`: the state (`state.jl`), states from curves (`construct.jl`), utilities for callers (`measures.jl`).
+- `curves/`: the state (`state.jl`), states from curves (`construct.jl`), utilities for callers (`measures.jl`),
+  adaptive meshing (`remesh.jl`: `remesh`, `AdaptiveMesh`).
 - `stepping/`: the stiff symbol (`symbols.jl`), the spectral filter (`filter.jl`), the kinematics and the rigid
   split (`kinematics.jl`), the schemes and their weights (`schemes.jl`), the generic step (`step.jl`).
 - `problem/`: the velocity protocol (`evaluation.jl`: `Evaluation`, `StepFailure`), `CurveProblem`, the state
@@ -52,7 +59,9 @@ import FFTW
 # curves: states and their geometry
 export ThetaLState, from_curve, from_arclength_samples, curve_function, curve_points, tangent_angles, curvature,
        arclength_derivative, velocity_components, velocity_vectors, curve_moments, area, centroid, perimeter,
-       spectral_tail, double_grid, halve_grid
+       spectral_tail, double_grid, halve_grid, arclength_weights
+# adaptive meshing: the points spaced by a metric
+export AdaptiveMesh, remesh, mesh_density, mesh_mismatch
 # utilities for callers
 export min_distance, curve_integral, offset_curve, remove_area_rate, frame_velocity
 # the problem and the velocity protocol
@@ -63,7 +72,7 @@ export measure_symbol, check_symbol
 export OneStepScheme, ETDRK2, ExpEuler, SpectralFilter, noise_cutoff, thetaL_rhs, thetaL_step, StepResult
 # the integrator and its edits
 export ThetaLIntegrator, init, advance!, step!, progress_line, double_grid!, halve_grid!, set_curve!, add_curve!,
-       remove_curve!, offset_curve!, curve_index, checkpoint
+       remove_curve!, offset_curve!, remesh!, curve_index, checkpoint
 # drivers
 export evolve, solve, Evolution, save_curves
 
@@ -76,6 +85,7 @@ include("grid/work.jl")
 include("curves/state.jl")
 include("curves/construct.jl")
 include("curves/measures.jl")
+include("curves/remesh.jl")
 # the step: symbol, filter, kinematics, schemes, the generic step
 include("stepping/symbols.jl")
 include("stepping/filter.jl")

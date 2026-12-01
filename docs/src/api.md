@@ -24,6 +24,16 @@ perimeter
 spectral_tail
 double_grid
 halve_grid
+arclength_weights
+```
+
+## Remeshing
+
+```@docs
+AdaptiveMesh
+remesh
+mesh_density
+mesh_mismatch
 ```
 
 ## Utilities
@@ -89,6 +99,7 @@ set_curve!
 add_curve!
 remove_curve!
 offset_curve!
+remesh!
 curve_index
 checkpoint
 ```

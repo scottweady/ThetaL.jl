@@ -7,12 +7,24 @@ flow and draw it. Run one from the package root:
 julia --project=examples examples/hele_shaw.jl
 ```
 
-Each section has an animation of the run and, beside it, a check of it.
+Most sections have an animation of the run and, beside it, a check of it.
 
 ## Mean curvature flow
 
 **`mean_curvature_flow.jl`**: a five-lobed star under ``U = -\kappa``, with `q -> -q^2` and Δt ∝ 1/max κ², run
 to 95 % of its extinction time ``A_0/2\pi``. It turns convex, then round. This is `evolve` in one call.
+
+```julia
+using ThetaL
+
+X = ξ -> (1 + 0.3cos(5ξ)) .* (cos(ξ), sin(ξ))     # a parametrized curve
+T = area(from_curve(X)) / 2π                       # extinction time
+U = (X, t) -> -curvature(X)                        # one value per grid point
+
+sol = evolve(X, U, (0, 0.95T); symbol = q -> -q^2, saveat = 0.95T / 8,
+             dt = (X, t) -> 0.0125 / maximum(abs2, curvature(X)))
+sol.t, sol.curves                                  # the saved times and curves
+```
 
 ![A five-lobed star under mean curvature flow, turning round as it shrinks; the curve left behind every eighth of the run](assets/mean_curvature_flow-light.gif)
 ![A five-lobed star under mean curvature flow, turning round as it shrinks; the curve left behind every eighth of the run](assets/mean_curvature_flow-dark.gif)
@@ -29,13 +41,25 @@ Curve shortening removes area at the rate ``2\pi`` (``\int\kappa\,ds = 2\pi``): 
 rotation and the drift of the disk) is integrated exactly, and the shear explicitly. N doubles as the filament
 lengthens and sharpens, from 64 points to 8192.
 
+```julia
+ω(r) = r < 1e-8 ? 1 - r^2 / 2 : -expm1(-r^2) / r^2
+X = ξ -> (1.0 + 0.5cos(ξ), 0.5sin(ξ))
+u(x) = ω(hypot(x...)) .* (-x[2], x[1])             # the flow field
+U(X, t) = velocity_components(X, u.(curve_points(X)))[1]    # its normal part
+
+# no symbol: nothing stiff
+sol = evolve(X, U, (0, 10.0); dt = (X, t) -> 0.5minimum(arclength_weights(X)), saveat = 0.5)
+```
+
 ![A disk wound into a spiral filament by a vortex, from t = 0 to 10; the curve left behind at t = 2.5, 5 and 7.5](assets/vortex_windup-light.gif)
 ![A disk wound into a spiral filament by a vortex, from t = 0 to 10; the curve left behind at t = 2.5, 5 and 7.5](assets/vortex_windup-dark.gif)
-![The length of the curve, and the number of grid points, against time](assets/check_vortex-light.png)
-![The length of the curve, and the number of grid points, against time](assets/check_vortex-dark.png)
+![The distance of the curve from the exact solution, and the number of grid points, against time](assets/check_vortex-light.png)
+![The distance of the curve from the exact solution, and the number of grid points, against time](assets/check_vortex-dark.png)
 
-*(a)* The curve lengthens without bound as the shear winds it up. *(b)* N doubles whenever the spectral tail of
-``\varphi`` exceeds `tol`, seven times in all.
+*(a)* The exact curve is the image of the disk under the flow map (each point turned by ``\omega(r)\,t``), and the
+computed one stays within ``4 \times 10^{-4}`` of it, set mostly in the first steps at ``N = 64``. The convergence
+of this error in ``\Delta t`` and ``N`` is in [Validation](@ref). *(b)* N doubles whenever the spectral tail of
+``\varphi`` exceeds `tol`, seven times in all, as the curve lengthens from ``\pi`` to about 10.
 
 ## Hele-Shaw
 
@@ -52,6 +76,19 @@ tips split again (Saffman–Taylor). Because the stiff part is integrated exactl
 grid spacing, ``\Delta t = \tfrac12 L/N``. N doubles from 256 to 1024 as the fingers sharpen, and the run takes a
 few seconds.
 
+```julia
+function hele_shaw(X, t)
+    z = [complex(x...) for x in curve_points(X)]    # the grid points
+    τ = cis.(tangent_angles(X))                     # unit tangents
+    κ = curvature(X)
+    # ... the boundary-integral solve for p, with p = -Sκ on the interface ...
+    return U                                        # -∂p/∂n at each grid point
+end
+
+sol = evolve(X0, hele_shaw, (0, 8.0); dt = (X, t) -> 0.5minimum(arclength_weights(X)),
+             symbol = q -> -S * q^3, Nmax = 1024, saveat = 1.0)
+```
+
 ![A bubble growing fingers in a Hele-Shaw cell, from t = 0 to 8; the interface left behind at each whole time, from the start](assets/hele_shaw-light.gif)
 ![A bubble growing fingers in a Hele-Shaw cell, from t = 0 to 8; the interface left behind at each whole time, from the start](assets/hele_shaw-dark.gif)
 ![The relative error in the bubble's area](assets/check_hele_shaw-light.png)
@@ -66,6 +103,22 @@ The bubble gains area at the injection rate ``J``, which nothing in the velocity
 (``S = 0.01``). They share the fluid around them. The fluid between two bubbles is pushed out by both, so its
 pressure stays high, and the facing sides flatten into parallel walls and hold back while the fingers grow
 outward into open fluid. The bubbles screen each other and never come closer than about 1.5.
+
+```julia
+function hele_shaw(Xs, t)                          # all the curves at once
+    # ... one solve coupling every interface ...
+    return [U[r] for r in blocks]                  # one vector per curve
+end
+
+umax = Ref(1.0)
+function watch(integ)                              # after each step
+    umax[] = maximum(U -> maximum(abs, U), integ.U)
+    min_distance(integ.states) < 0.05 ? :stop : nothing
+end
+spacing(Xs) = minimum(X -> minimum(arclength_weights(X)), Xs)
+sol = evolve(Xs, hele_shaw, (0, 6.0); dt = (Xs, t) -> 0.25spacing(Xs) / umax[],
+             symbol = q -> -S * q^3, callback = watch, Nmax = 512)
+```
 
 - **One velocity for all the curves.** `U(Xs, t)` returns one vector per curve. A single dense solve couples every
   interface: the Cauchy integral runs over all of them, and each bubble adds one unknown, its pressure ``P_k``,
@@ -95,6 +148,21 @@ length ``L`` both fixed. Each relaxes by Willmore flow, the gradient flow of the
 ``E = \tfrac12\oint\kappa^2\,ds``, to the shape set by its reduced area ``\nu = 4\pi A/L^2``: ellipse-like near
 ``\nu = 1``, then biconcave, the two-dimensional red blood cell, with deeper dimples as ``\nu`` falls.
 
+```julia
+function willmore(X, A0, L0; τ = 0.01)
+    κ = curvature(X)
+    f = arclength_derivative(X, arclength_derivative(X, κ)) .+ κ .^ 3 ./ 2
+    ∫(g) = curve_integral(X, g)
+    p, σ = [perimeter(X) -∫(κ); ∫(κ) -∫(κ .^ 2)] \
+           [(A0 - area(X)) / τ - ∫(f), (L0 - perimeter(X)) / τ - ∫(κ .* f)]
+    f .+ p .- σ .* κ
+end
+
+κmax(Xs) = maximum(X -> maximum(abs, curvature(X)), Xs)
+sol = evolve(Xs, (Xs, t) -> willmore.(Xs, A0, L0), (0, 0.5);   # four curves
+             dt = (Xs, t) -> min(1e-3, 0.0125 / κmax(Xs)^4), symbol = q -> -q^4)
+```
+
 - **The velocity.** With ``\kappa_t = -U_{ss} - \kappa^2 U``, ``dE/dt = -\oint(\kappa_{ss} + \tfrac12\kappa^3)U\,ds``,
   so ``U = \kappa_{ss} + \tfrac12\kappa^3 + p - \sigma\kappa``, with a pressure ``p`` and a tension ``\sigma`` from a
   2 × 2 solve per curve at each evaluation. The stiff part is ``\kappa_{ss}``: `q -> -q^4`.
@@ -104,13 +172,11 @@ length ``L`` both fixed. Each relaxes by Willmore flow, the gradient flow of the
 - **The step.** ``\Delta t \propto 1/\max\kappa^4`` while the tips of the starting ellipses relax, then
   ``10^{-3}``. Larger first steps leave an error that breaks the symmetry of the start.
 
-![Four vesicles relaxing from ellipses of reduced area 0.9, 0.75, 0.6 and 0.45, the starting ellipse left behind; frames spaced logarithmically in time](assets/vesicles-light.gif)
-![Four vesicles relaxing from ellipses of reduced area 0.9, 0.75, 0.6 and 0.45, the starting ellipse left behind; frames spaced logarithmically in time](assets/vesicles-dark.gif)
-![The bending energy of each vesicle against time](assets/check_vesicles-light.png)
-![The bending energy of each vesicle against time](assets/check_vesicles-dark.png)
+![The equilibrium shapes of four vesicles of reduced area 0.9, 0.75, 0.6 and 0.45](assets/vesicles_final-light.png)
+![The equilibrium shapes of four vesicles of reduced area 0.9, 0.75, 0.6 and 0.45](assets/vesicles_final-dark.png)
 
-The bending energy falls monotonically to its equilibrium value, lower the rounder the vesicle. The frames of the
-animation are spaced logarithmically in time, from ``10^{-4}`` to 0.5: almost all the change is over by ``t = 0.03``.
+The shapes at ``t = 0.5``, started from ellipses of the same reduced areas. Their convergence to equilibrium is
+in [Validation](@ref).
 
 ## More scripts
 

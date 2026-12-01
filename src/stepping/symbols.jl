@@ -1,6 +1,8 @@
 # The stiff symbol: the growth rate σ(q) of a small-scale mode of a curve, θ_t ≈ σ φ̂ at wavenumber q = 2π|k|/L
 # along the curve (σ < 0 damps), which the exponential step treats exactly. Given by the caller as a function of q,
-# `σ(q)`, or of q and the curve, `σ(q, X)`; frozen per curve at the start of each step.
+# `σ(q)`, or of q and the curve, `σ(q, X)`; frozen per curve at the start of each step. On a non-uniform grid
+# (a metric m, s_α = (L/2π) m) mode k has wavenumber k/s_α, largest where the points are closest: q = 2π|k|/(L min m),
+# the rate there, which overstates it elsewhere (an exponential step allows that; it must not understate).
 
 # the growth rates σ_k of one curve X at the wavenumbers k (`nothing`: no symbol, zero rates), checked; the caller
 # only reads them
@@ -12,7 +14,7 @@ Base.@nospecializeinfer function _curve_rates(symbol, X::ThetaLState, k::Vector{
     withX = applicable(symbol, 1.0, X)
     withX || applicable(symbol, 1.0) ||
         throw(ArgumentError("the symbol must be a function of the wavenumber, σ(q), or of it and the curve, σ(q, X)"))
-    a = 2π / X.L; σ = Vector{Float64}(undef, length(k)); positive = false
+    a = 2π / (X.L * _min_metric(X)); σ = Vector{Float64}(undef, length(k)); positive = false
     for j in eachindex(k)
         q = a * abs(k[j])
         r = withX ? symbol(q, X) : symbol(q)

@@ -68,12 +68,12 @@ end
 end
 
 @testset "a conserved density under a deforming flow" begin
-    # u = Ax deforms the curve; ∫c ds = (L/N) Σc is kept to roundoff by the conservation form
+    # u = Ax deforms the curve; ∫c ds = Σ ds_j c_j is kept to roundoff by the conservation form
     A = [0.3 0.5; -0.4 -0.1]; u(x) = Vec2(A * x)
     X0 = smooth_state(128); c0 = 1 .+ 0.3 .* cos.(3 .* grid(128)) .+ 0.1 .* sin.(5 .* grid(128))
     prob = CurveProblem([X0], (Xs, ev; warm) -> flow(u)(Xs); fields=(; c=CurveField([c0]; transport=:density)))
     sol = solve(prob; tspan=(0, 1), dt=0.02, tol=1.0)
-    mass(X, c) = X.L / length(c) * sum(c)
+    mass(X, c) = sum(arclength_weights(X) .* c)
     drift = abs(mass(sol.curves[end][1], sol.fields[end].c[1]) / mass(X0, c0) - 1)
     @printf("density under a linear flow: ∫c ds drift %.1e, L %.3f → %.3f\n", drift, X0.L, sol.curves[end][1].L)
     @test drift < 1e-12 && abs(sol.curves[end][1].L - X0.L) > 0.1

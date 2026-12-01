@@ -1,6 +1,6 @@
-# The θ–L state of a closed curve (`ThetaLState`: φ = θ − α, L, x₀) and what follows from it: the curve as a
-# trigonometric interpolant, its tangent angles and curvature, the normal and tangential parts of a velocity, the
-# area, centroid and length, and how well N resolves it. (Loops on concrete vectors: compile time, src/grid/fourier.jl.)
+# The θ–L state of a closed curve (`ThetaLState`: φ = θ − α, L, x₀, and the metric m of a non-uniform grid) and what
+# follows from it: the curve as a trigonometric interpolant, its tangent angles and curvature, the normal and
+# tangential parts of a velocity, the area, centroid and length, and how well N resolves it. (Loops on concrete vectors: compile time, src/grid/fourier.jl.)
 
 # What follows from a state and is used more than once (the half spectrum of φ, θ_α = 1 + φ_α, the grid points),
 # computed at most once per state on first use, or filled in by the step that made the state. Not part of its
@@ -13,23 +13,82 @@ end
 _StateCache() = _StateCache(nothing, nothing, nothing)
 
 """
-    ThetaLState(φ, L, x0)
+    ThetaLState(φ, L, x0; metric = nothing)
 
 State of a curve: φ = θ − α at the N grid points, length L, and x₀ = x(α = 0); `length(X)` is N. A state is a
 value: what is computed from it (its spectrum, curvature, points) is kept with it, so never change `φ` in place; make
 a new state.
+
+`metric`: the spacing of the points, s_α = (L/2π) m(α) at the grid points (`nothing`: m = 1, equal arclength). A
+positive periodic m, scaled here to mean 1; the points cluster where m is small. Made by `remesh` (adaptive
+meshing); the step keeps it (src/curves/remesh.jl).
 """
 struct ThetaLState
     φ::Vector{Float64}
     L::Float64
     x0::Vec2
+    metric::Union{Nothing,Vector{Float64}}
     cache::_StateCache
-    ThetaLState(φ::Vector{Float64}, L::Float64, x0::Vec2, cache::_StateCache) = new(φ, L, x0, cache)
+    ThetaLState(φ::Vector{Float64}, L::Float64, x0::Vec2, metric::Union{Nothing,Vector{Float64}}, cache::_StateCache) =
+        new(φ, L, x0, metric, cache)
 end
-ThetaLState(φ::AbstractVector{<:Real}, L::Real, x0) =
-    ThetaLState(convert(Vector{Float64}, φ), Float64(L), convert(Vec2, x0), _StateCache())
+ThetaLState(φ::AbstractVector{<:Real}, L::Real, x0; metric::Union{Nothing,AbstractVector{<:Real}}=nothing) =
+    ThetaLState(convert(Vector{Float64}, φ), Float64(L), convert(Vec2, x0), _checked_metric(metric, length(φ)),
+                _StateCache())
+_checked_metric(m::Nothing, N::Int) = nothing
+function _checked_metric(m::AbstractVector{<:Real}, N::Int)
+    length(m) == N || throw(DimensionMismatch("the metric has $(length(m)) values for $N points"))
+    all(v -> isfinite(v) && v > 0, m) || throw(ArgumentError("the metric must be positive and finite"))
+    v = Vector{Float64}(m); s = sum(v) / N
+    for j in eachindex(v)
+        v[j] /= s
+    end
+    v
+end
 Base.length(X::ThetaLState) = length(X.φ)    # N, the number of grid points
-Base.show(io::IO, X::ThetaLState) = print(io, "ThetaLState(", X.φ, ", ", X.L, ", ", X.x0, ")")
+Base.show(io::IO, X::ThetaLState) =
+    X.metric === nothing ? print(io, "ThetaLState(", X.φ, ", ", X.L, ", ", X.x0, ")") :
+    print(io, "ThetaLState(", X.φ, ", ", X.L, ", ", X.x0, "; metric = ", X.metric, ")")
+
+# s_α/(L/2π) at grid point j: the metric, 1 at equal arclength (so that a uniform state computes exactly as before)
+_mj(X::ThetaLState, j::Int) = (m = X.metric; m === nothing ? 1.0 : m[j])
+# the smallest of it: the finest spacing is (L/N) min m
+_min_metric(X::ThetaLState) = X.metric === nothing ? 1.0 : minimum(X.metric)
+
+"""
+    arclength_weights(X) -> Vector{Float64}
+
+The arclength per grid point, s_α Δα = (L/N) m_j: ∫ f ds ≈ Σ f_j w_j (the trapezoidal rule in α, spectrally
+accurate for smooth periodic f), and the local spacing of the points. All L/N at equal arclength; on a remeshed
+curve (`remesh`) use these, not `perimeter(X)/length(X)`, as quadrature weights.
+"""
+function arclength_weights(X::ThetaLState)
+    N = length(X.φ); w = Vector{Float64}(undef, N); h = X.L / N
+    for j in 1:N
+        w[j] = h * _mj(X, j)
+    end
+    w
+end
+
+# the arclength s(α_j) of the grid points from x₀: (L/2π)(α + ∫₀^α (m − 1))
+function _grid_arclength(X::ThetaLState)
+    N = length(X.φ); s = Vector{Float64}(undef, N)
+    if X.metric === nothing
+        for j in 1:N
+            s[j] = X.L * (j - 1) / N
+        end
+    else
+        f = Vector{Float64}(undef, N)
+        for j in 1:N
+            f[j] = X.metric[j] - 1
+        end
+        I = _intα(f)
+        for j in 1:N
+            s[j] = X.L / 2π * (_α(j, N) + I[j])
+        end
+    end
+    s
+end
 
 # the cached quantities (read only: never change what these return)
 function _phihat(X::ThetaLState)                 # the half spectrum of φ (unnormalized, as rfft)
@@ -59,13 +118,13 @@ _α(j::Int, N::Int) = 2π * (j - 1) / N                    # the j-th grid point
 
 """
 Trigonometric interpolant of the curve: returns z(α) as a function (Vec2), using the
-closure-corrected Fourier series of x_α = (L/2π)(cos θ, sin θ).
+closure-corrected Fourier series of x_α = s_α (cos θ, sin θ), s_α = (L/2π) m.
 """
 function curve_function(X::ThetaLState)
     N = length(X.φ); sα = X.L / 2π
     zα = Vector{ComplexF64}(undef, N)
     for j in 1:N
-        zα[j] = sα * cis(_α(j, N) + X.φ[j])
+        zα[j] = sα * _mj(X, j) * cis(_α(j, N) + X.φ[j])
     end
     c = _fft(zα)
     for j in 1:N
@@ -98,7 +157,7 @@ curve_points(X::ThetaLState) = copy(_points(X))
 function _curve_points!(x::Vector{Vec2}, X::ThetaLState)
     N = length(X.φ); w = _work(N); c = _take_c(w); sα = X.L / 2π
     for j in 1:N
-        c[j] = sα * cis(_α(j, N) + X.φ[j])
+        c[j] = sα * _mj(X, j) * cis(_α(j, N) + X.φ[j])
     end
     _fwd!(w, c); z0 = complex(X.x0[1], X.x0[2])
     for j in 1:N
@@ -128,7 +187,7 @@ end
 function curvature(X::ThetaLState)
     θα = _theta_alpha(X); sα = X.L / 2π; κ = Vector{Float64}(undef, length(θα))
     for j in eachindex(κ)
-        κ[j] = θα[j] / sα
+        κ[j] = θα[j] / (sα * _mj(X, j))
     end
     κ
 end
@@ -136,13 +195,20 @@ end
 """
     arclength_derivative(X, f)
 
-The derivative ∂f/∂s = (2π/L) f_α of a periodic function `f` given at the grid points of `X` (spectral, Nyquist
-mode dropped): e.g. κ_ss = `arclength_derivative(X, arclength_derivative(X, curvature(X)))`.
+The derivative ∂f/∂s = f_α/s_α of a periodic function `f` given at the grid points of `X` (spectral, Nyquist
+mode dropped; s_α = L/2π at equal arclength): e.g. κ_ss = `arclength_derivative(X, arclength_derivative(X,
+curvature(X)))`.
 """
 function arclength_derivative(X::ThetaLState, f::AbstractVector{<:Real})
     g = _dα(f); c = 2π / X.L
-    for j in eachindex(g)
-        g[j] *= c
+    if X.metric === nothing
+        for j in eachindex(g)
+            g[j] *= c
+        end
+    else
+        for j in eachindex(g)
+            g[j] *= c / X.metric[j]
+        end
     end
     g
 end
@@ -182,7 +248,7 @@ function curve_moments(X::ThetaLState)
     A = 0.0; Mx = 0.0; My = 0.0
     for j in 1:N
         sn, cs = sincos(_α(j, N) + X.φ[j])
-        w = sα * (z[j][1] * sn - z[j][2] * cs)
+        w = sα * _mj(X, j) * (z[j][1] * sn - z[j][2] * cs)
         A += w; Mx += z[j][1] * w; My += z[j][2] * w
     end
     A * π / N, Vec2(Mx, My) * (2π / N) / 3
@@ -197,9 +263,15 @@ centroid(X::ThetaLState) = (m = curve_moments(X); m[2] / m[1])
 """Length of the curve."""
 perimeter(X::ThetaLState) = X.L
 
-"""Tail of the φ spectrum, the largest |φ̂_k|/N in the band N/2 ± N/8: how well N resolves the curve."""
-spectral_tail(X::ThetaLState) = _half_tail(_phihat(X), length(X.φ)) / length(X.φ)
+"""Tail of the φ spectrum, the largest |φ̂_k|/N in the band N/2 ± N/8: how well N resolves the curve (on a remeshed
+curve, the larger of that and the same tail of its metric m)."""
+function spectral_tail(X::ThetaLState)
+    N = length(X.φ); t = _half_tail(_phihat(X), N) / N
+    X.metric === nothing ? t : max(t, _half_tail(_rfft(X.metric), N) / N)
+end
 
-# the φ of a state on twice or half the points (`double_grid`, `halve_grid`, src/grid/fourier.jl)
-double_grid(X::ThetaLState) = ThetaLState(_double_grid(_phihat(X), length(X.φ)), X.L, X.x0)
-halve_grid(X::ThetaLState) = ThetaLState(_halve_grid(_phihat(X), length(X.φ)), X.L, X.x0)
+# the φ (and metric) of a state on twice or half the points (`double_grid`, `halve_grid`, src/grid/fourier.jl)
+double_grid(X::ThetaLState) = ThetaLState(_double_grid(_phihat(X), length(X.φ)), X.L, X.x0,
+                                          X.metric === nothing ? nothing : double_grid(X.metric), _StateCache())
+halve_grid(X::ThetaLState) = ThetaLState(_halve_grid(_phihat(X), length(X.φ)), X.L, X.x0,
+                                         X.metric === nothing ? nothing : halve_grid(X.metric), _StateCache())

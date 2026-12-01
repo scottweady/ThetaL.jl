@@ -48,8 +48,10 @@ def check_mcf():
 def check_vortex():
     d = read("vortex_resolution.csv")
     fig, axs = plt.subplots(1, 2, figsize=(fs.WIDTH * 0.85, 2.1))
-    fs.line(axs[0], d["t"], d["length"], fs.QUAL[0], marker=False)
-    axs[0].set_xlabel(r"time, $t$"); axs[0].set_ylabel(r"length, $L$")
+    m = d["t"] > 0
+    fs.line(axs[0], d["t"][m], 1e4 * d["error"][m], fs.QUAL[0], marker=False)
+    axs[0].set_ylim(0, None)
+    axs[0].set_xlabel(r"time, $t$"); axs[0].set_ylabel(r"error ($\times 10^{-4}$)")
     fs.panel(axs[0], "a")
     axs[1].step(d["t"], d["N"], where="post", color=fs.QUAL[0], lw=fs.LW)
     axs[1].set_yscale("log", base=2)
@@ -85,18 +87,6 @@ def check_bubbles():
     ax.ticklabel_format(axis="y", style="sci", scilimits=(0, 0))
     fig.tight_layout()
     fs.save(fig, "check_bubbles")
-
-
-def check_vesicles():
-    d = read("vesicles_energy.csv")
-    fig, ax = check()
-    for k in np.unique(d["curve"]):
-        m = (d["curve"] == k) & (d["t"] > 0)
-        fs.line(ax, d["t"][m], d["energy"][m], fs.QUAL[int(k) - 1], marker=False, label=rf"$\nu = {d['nu'][m][0]:.2f}$")
-    ax.set_xscale("log"); ax.xaxis.set_minor_formatter(NullFormatter())
-    ax.set_xlabel(r"time, $t$"); ax.set_ylabel(r"bending energy, $E$"); ax.legend(ncol=2)
-    fig.tight_layout()
-    fs.save(fig, "check_vesicles")
 
 
 def slope(ax, x0, y0, p, label, decades=1.0):
@@ -216,6 +206,21 @@ def movie(data, name, ghost_every=10, fmt=".1f", width=3.6):
     print(os.path.normpath(out))
 
 
+def vesicles_final():
+    """The vesicles' equilibrium shapes, filled, each with its reduced area below it."""
+    d = read("vesicles_final.csv")
+    fig, ax = plt.subplots(figsize=(5.0, 3.6))
+    for cid, nu in zip(range(1, 5), (0.9, 0.75, 0.6, 0.45)):
+        m = d["curve"] == cid
+        x, y = d["x"][m], d["y"][m]
+        ax.fill(x, y, color=fs.QUAL[0], alpha=0.15, lw=0)
+        ax.fill(x, y, facecolor="none", edgecolor=fs.QUAL[0], lw=1.4, joinstyle="round")
+        ax.text(x.mean(), y.min() - 0.25, rf"$\nu = {nu:g}$", ha="center", va="top", fontsize=10)
+    ax.set_aspect("equal"); ax.set_axis_off()
+    fig.tight_layout()
+    fs.save(fig, "vesicles_final")
+
+
 def hero():
     """The last frame of the Hele-Shaw movie as a still, for the home page: the bubble at t = 8, filled, and the
     interface at each whole time before it, faint."""
@@ -232,16 +237,151 @@ def hero():
     fs.save(fig, "hero")
 
 
+# ---- the Validation page ----------------------------------------------------------------------------------------
+def schemes(ax, d, x, mask=None):
+    for k, name in enumerate(["ETDRK2", "ExpEuler"]):
+        m = d["scheme"] == name
+        if mask is not None:
+            m &= mask
+        fs.line(ax, d[x][m], d["error"][m], fs.QUAL[k], label=name)
+
+
+def validation_vortex():
+    fig, axs = plt.subplots(1, 2, figsize=(fs.WIDTH * 0.85, 2.4))
+    d = read("val_vortex_dt.csv")
+    schemes(axs[0], d, "dt")
+    slope(axs[0], 0.05, 1.5e-4, 2, r"$\Delta t^2$", 0.8); slope(axs[0], 0.05, 2e-2, 1, r"$\Delta t$", 0.8)
+    loglog(axs[0]); axs[0].legend(fontsize=7.5)
+    axs[0].set_xlabel(r"step, $\Delta t$"); axs[0].set_ylabel(r"distance from exact, $t = 2$")
+    fs.panel(axs[0], "a")
+    d = read("val_vortex_N.csv")
+    fs.line(axs[1], d["N"], d["error"], fs.QUAL[0])
+    axs[1].set_yscale("log")
+    axs[1].set_xlabel(r"points, $N$"); axs[1].set_ylabel(r"distance from exact, $t = 2$")
+    fs.panel(axs[1], "b")
+    fig.tight_layout()
+    fs.save(fig, "validation_vortex")
+
+
+def validation_linear():
+    d = read("val_linear.csv")
+    names = ["mean curvature flow", "surface diffusion"]
+    fig, axs = plt.subplots(1, 3, figsize=(fs.WIDTH * 1.1, 2.6))
+    for j, name in enumerate(names):
+        ax = axs[j]
+        ks = np.unique(d["k"][d["problem"] == name])
+        for c, k in zip(fs.seq(len(ks)), ks):
+            m = (d["problem"] == name) & (d["k"] == k)
+            ax.plot(d["t"][m], d["theory"][m], "-", color=c, lw=1.0)
+            ax.plot(d["t"][m][::2], d["ratio"][m][::2], "o", ms=fs.MS, mfc="none", mec=c, label=f"$k = {k:g}$")
+        ax.set_yscale("log")
+        ax.set_xlabel(r"time, $t$"); ax.set_title(name, fontsize=8.5)
+        if j == 0:
+            ax.set_ylabel(r"amplitude, $a_k(t)/a_k(0)$")
+        ax.legend(fontsize=6.5, loc="lower left")
+        fs.panel(ax, "ab"[j])
+    for j, name in enumerate(names):
+        m = d["problem"] == name
+        ks = np.unique(d["k"][m])
+        err = [np.max(np.abs(d["ratio"][m & (d["k"] == k)] / d["theory"][m & (d["k"] == k)] - 1)) for k in ks]
+        fs.line(axs[2], ks, err, fs.QUAL[j], label=name)
+    axs[2].set_yscale("log"); axs[2].legend(fontsize=6.5); axs[2].set_xticks(range(2, 6))
+    axs[2].set_xlabel(r"mode, $k$"); axs[2].set_ylabel("largest relative error")
+    fs.panel(axs[2], "c")
+    fig.tight_layout()
+    fs.save(fig, "validation_linear")
+
+
+def validation_area():
+    d = read("val_area.csv")
+    fig, axs = plt.subplots(1, 2, figsize=(fs.WIDTH * 0.85, 2.4))
+    for j, (name, xl) in enumerate([("mean curvature flow", r"$c$ in $\Delta t = c/\max\kappa^2$"),
+                                    ("surface diffusion", r"step, $\Delta t$")]):
+        schemes(axs[j], d, "step", d["problem"] == name)
+        loglog(axs[j]); axs[j].legend(fontsize=7.5)
+        axs[j].set_xlabel(xl); axs[j].set_ylabel("relative area error"); axs[j].set_title(name, fontsize=8.5)
+        fs.panel(axs[j], "ab"[j])
+    slope(axs[0], 0.1, 3e-4, 2, r"$\Delta t^2$", 0.8); slope(axs[0], 0.1, 3e-2, 1, r"$\Delta t$", 0.8)
+    slope(axs[1], 1e-3, 5e-5, 2, r"$\Delta t^2$", 0.8); slope(axs[1], 1e-3, 1.5e-2, 1, r"$\Delta t$", 0.8)
+    fig.tight_layout()
+    fs.save(fig, "validation_area")
+
+
+def validation_vesicles():
+    fig, axs = plt.subplots(1, 2, figsize=(fs.WIDTH * 0.85, 2.4))
+    d = read("val_vesicle_N.csv")
+    r = read("val_vesicle_residual.csv")
+    for j, nu in enumerate([0.9, 0.6]):
+        m = (d["nu"] == nu) & (d["N"] < 256)
+        ref = d["energy"][(d["nu"] == nu) & (d["N"] == 256)][0]
+        err = np.maximum(np.abs(d["energy"][m] - ref) / ref, 1e-16)
+        fs.line(axs[0], d["N"][m], err, fs.QUAL[j], label=rf"$\nu = {nu:g}$")
+        m = r["nu"] == nu
+        fs.line(axs[1], r["t"][m], r["residual"][m], fs.QUAL[j], marker=False, label=rf"$\nu = {nu:g}$")
+    axs[0].set_yscale("log"); axs[0].legend(fontsize=7.5)
+    axs[0].set_xlabel(r"points, $N$"); axs[0].set_ylabel(r"relative error in $E$")
+    fs.panel(axs[0], "a")
+    loglog(axs[1]); axs[1].legend(fontsize=7.5)
+    axs[1].set_xlabel(r"time, $t$"); axs[1].set_ylabel("shape-equation residual")
+    fs.panel(axs[1], "b")
+    fig.tight_layout()
+    fs.save(fig, "validation_vesicles")
+
+
+def validation_symbol():
+    fig, axs = plt.subplots(1, 4, figsize=(fs.WIDTH * 1.35, 2.7))
+    d = read("val_symbol_circle.csv")
+    flows = ["curve shortening", "surface diffusion"]
+    for j, name in enumerate(flows):
+        m = d["flow"] == name
+        q = np.linspace(2, 63, 200)
+        ex = 2 - q**2 if j == 0 else q**2 - q**4
+        axs[0].plot(q, -ex, "-", color=fs.QUAL[j], lw=1.0)
+        axs[0].plot(d["q"][m][::3], -d["measured"][m][::3], "o", ms=fs.MS, mfc="none", mec=fs.QUAL[j], label=name)
+        axs[1].plot(d["q"][m], np.abs(d["measured"][m] / d["exact"][m] - 1), "o", ms=2.5, color=fs.QUAL[j], label=name)
+    loglog(axs[0]); axs[0].legend(fontsize=6.5)
+    axs[0].set_xlabel(r"wavenumber, $q$"); axs[0].set_ylabel(r"rate, $-\lambda$"); axs[0].set_title("unit circle", fontsize=8.5)
+    fs.panel(axs[0], "a")
+    axs[1].set_yscale("log"); axs[1].set_ylim(1e-12, 1e-5); axs[1].legend(fontsize=6.5)
+    axs[1].set_xlabel(r"wavenumber, $q$"); axs[1].set_ylabel("relative error"); axs[1].set_title("unit circle", fontsize=8.5)
+    fs.panel(axs[1], "b")
+    d = read("val_symbol_star.csv")
+    for j, name in enumerate(flows):
+        m = d["flow"] == name
+        fs.line(axs[2], d["q"][m], np.abs(d["measured"][m] / d["leading"][m] - 1), fs.QUAL[j], label=name)
+    loglog(axs[2]); axs[2].legend(fontsize=6.5, loc="lower left")
+    axs[2].set_xlabel(r"wavenumber, $q$"); axs[2].set_ylabel(r"$|\lambda/\sigma - 1|$")
+    axs[2].set_title("five-lobed star", fontsize=8.5)
+    fs.panel(axs[2], "c")
+    d = read("val_symbol_windows.csv")
+    a = np.linspace(0, 2 * np.pi, 200)
+    axs[3].plot(a, 1 + 0.8 * np.cos(a), "-", color=fs.INK, lw=1.0, label=r"$a(x(\alpha_0))$")
+    ks = np.unique(d["k"])
+    for c, k in zip(fs.seq(len(ks)), ks):
+        m = d["k"] == k
+        axs[3].plot(d["alpha0"][m], d["stiffness"][m], "o", ms=fs.MS, mfc="none", mec=c, label=f"$k = {k:g}$")
+    axs[3].set_xticks([0, np.pi, 2 * np.pi]); axs[3].set_xticklabels(["0", r"$\pi$", r"$2\pi$"])
+    axs[3].set_xlabel(r"window center, $\alpha_0$"); axs[3].set_ylabel(r"local stiffness, $-\mathrm{Re}\,\lambda/q^2$")
+    axs[3].set_title(r"$U = -a(x)\kappa$", fontsize=8.5); axs[3].legend(fontsize=6.5, loc="upper center")
+    fs.panel(axs[3], "d")
+    fig.tight_layout()
+    fs.save(fig, "validation_symbol")
+
+
 check_mcf()
 check_vortex()
 check_hele_shaw()
 check_bubbles()
-check_vesicles()
 convergence()
 step_control()
+validation_vortex()
+validation_linear()
+validation_area()
+validation_vesicles()
+validation_symbol()
 movie("mcf_movie.csv", "mean_curvature_flow", ghost_every=8, fmt=".3f")
 movie("vortex_movie.csv", "vortex_windup", ghost_every=20)
 movie("hele_shaw_movie.csv", "hele_shaw")
 movie("bubbles_movie.csv", "hele_shaw_bubbles")
-movie("vesicles_movie.csv", "vesicles", ghost_every=1000, fmt=".2g", width=5.4)
+vesicles_final()
 hero()

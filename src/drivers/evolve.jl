@@ -1,6 +1,6 @@
 # The drivers: run an integrator over a time span with a fixed step (or a step function) or a step chosen from the
-# embedded error estimate (`adaptive`), landing on the saved times, adapting N, and keeping the curves at the saved
-# times. `evolve` for a curve (or several) and a simple
+# embedded error estimate (`adaptive`), landing on the saved times, adapting N and (with `mesh`) the spacing of the
+# points, and keeping the curves at the saved times. `evolve` for a curve (or several) and a simple
 # velocity U(X, t); `solve` for a `CurveProblem`. Their result (`Evolution`, `sol(t)`) and a CSV writer for it
 # (`save_curves`).
 
@@ -66,7 +66,7 @@ end
 
 """
     evolve(curve, U, tspan; dt, symbol = nothing, saveat = nothing, tol = 1e-6, Nmax = 16384, scheme = ETDRK2(),
-           rigid = :full, callback = nothing, coarsen = false, verbose = false,
+           rigid = :full, callback = nothing, coarsen = false, mesh = nothing, verbose = false,
            adaptive = false, errtol = 1e-5, dtmin = 0.0, dtmax = Inf) -> Evolution
 
 Move the closed counterclockwise `curve` over `tspan = (t0, t1)` with outward normal velocity `U`. One call for
@@ -98,46 +98,57 @@ simple scripts; `init`/`advance!` for anything more.
   points has stayed below tol/100 for 10 steps. Without `coarsen`, N never comes back down: one step of noise in a
   computed velocity is enough to double it for the rest of the run (`ETDRK2(filter_cutoff = :auto)` damps that
   noise). Set `Nmax` to what your velocity can afford: for an O(N²) solve the default 16384 is out of reach.
+- `mesh`: `nothing` (equal arclength), or an `AdaptiveMesh`: the points are spaced by its density (clustered where
+  the curve bends, by default): every curve is remeshed at the start (`remesh!`), and again after any step that
+  has moved its spacing from the target by more than the mesh's `threshold`, relative to just after its last
+  remesh (`mesh_mismatch`). A curve given as a parametrization then starts on the fewest points (a power of two)
+  that resolve it to tol/100 remeshed, often far fewer than at equal arclength. The velocity is interpolated, not
+  evaluated again. On such a grid the velocity must integrate with `arclength_weights(X)` (not
+  `perimeter(X)/length(X)`), and a step limited by the spacing should use the smallest of them; the symbol is
+  frozen at the finest spacing.
 - `callback(integ)`: called after every accepted step; return `:stop` to end the run. It may edit the curves.
 - `verbose`: print a line at the start and at each saved time (`progress_line`: t, steps, rejections, the mean Δt
-  since the previous line, N, evaluations), with the wall time so far, and a line whenever N changes (when, and
-  why).
+  since the previous line, N, evaluations), with the wall time so far, and a line whenever N changes or a curve is
+  remeshed (when, and why).
 
 Without `adaptive` a rejected step is an error (the step is given: there is nothing to retry with); to control
 steps otherwise, use the integrator.
 """
 function evolve(curve, U, tspan; dt=nothing, symbol=nothing, saveat=nothing, tol::Real=1e-6, Nmax::Int=16384,
                 scheme::OneStepScheme=ETDRK2(), rigid::Symbol=:full, callback=nothing, coarsen::Bool=false,
-                verbose::Bool=false, adaptive::Bool=false, errtol::Real=1e-5, dtmin::Real=0.0, dtmax::Real=Inf)
+                mesh::Union{Nothing,AdaptiveMesh}=nothing, verbose::Bool=false, adaptive::Bool=false,
+                errtol::Real=1e-5, dtmin::Real=0.0, dtmax::Real=Inf)
     ctrl = _step_control(dt, scheme, adaptive, errtol, dtmin, dtmax)
     _evolve(curve, U, Float64(tspan[1]), Float64(tspan[2]), dt, symbol, saveat, Float64(tol), Nmax, scheme, rigid,
-            callback, coarsen, verbose, ctrl)
+            callback, coarsen, verbose, ctrl, mesh)
 end
 # (the caller's functions positional and unspecialized: one compiled `evolve` for every script, whose own closures
 # cost only the keyword wrapper above)
 Base.@nospecializeinfer function _evolve(curve, U, t0::Float64, t1::Float64, dt, symbol, saveat, tol::Float64,
                                          Nmax::Int, scheme::OneStepScheme, rigid::Symbol, callback, coarsen::Bool,
-                                         verbose::Bool, ctrl)
+                                         verbose::Bool, ctrl, mesh::Union{Nothing,AdaptiveMesh})
     @nospecialize curve U dt symbol saveat scheme callback ctrl
     several = curve isa AbstractVector
     problem = CurveProblem(several ? curve : [curve], _SimpleVelocity(U, several); symbol=symbol, rigid=rigid)
     integ = init(problem, scheme; t0=t0, tol=tol, Nmax=Nmax)
-    _drive!(integ, t1, dt, saveat, tol, Nmax, callback, coarsen, several, verbose, ctrl)
+    _drive!(integ, t1, dt, saveat, tol, Nmax, callback, coarsen, several, verbose, ctrl, mesh)
 end
 
 """
     solve(problem, scheme = ETDRK2(); tspan, dt, saveat = nothing, tol = 1e-6, Nmax = 16384, callback = nothing,
-          coarsen = false, verbose = false, adaptive = false, errtol = 1e-5, dtmin = 0.0, dtmax = Inf) -> Evolution
+          coarsen = false, mesh = nothing, verbose = false, adaptive = false, errtol = 1e-5, dtmin = 0.0,
+          dtmax = Inf) -> Evolution
 
 Run `problem` over `tspan` as `evolve` does (`dt` a number or `dt(Xs, t)`; or `adaptive = true`, with `dt`
-optional), from `init(problem, scheme)`.
+optional; `mesh` an `AdaptiveMesh` to cluster the points), from `init(problem, scheme)`.
 """
 function solve(problem::CurveProblem, scheme::OneStepScheme=ETDRK2(); tspan, dt=nothing, saveat=nothing,
-               tol::Real=1e-6, Nmax::Int=16384, callback=nothing, coarsen::Bool=false, verbose::Bool=false,
-               adaptive::Bool=false, errtol::Real=1e-5, dtmin::Real=0.0, dtmax::Real=Inf)
+               tol::Real=1e-6, Nmax::Int=16384, callback=nothing, coarsen::Bool=false,
+               mesh::Union{Nothing,AdaptiveMesh}=nothing, verbose::Bool=false, adaptive::Bool=false,
+               errtol::Real=1e-5, dtmin::Real=0.0, dtmax::Real=Inf)
     ctrl = _step_control(dt, scheme, adaptive, errtol, dtmin, dtmax)
     integ = init(problem, scheme; t0=tspan[1], tol=tol, Nmax=Nmax)
-    _drive!(integ, Float64(tspan[2]), dt, saveat, Float64(tol), Nmax, callback, coarsen, true, verbose, ctrl)
+    _drive!(integ, Float64(tspan[2]), dt, saveat, Float64(tol), Nmax, callback, coarsen, true, verbose, ctrl, mesh)
 end
 
 # The step controller of `adaptive` (`nothing` without it): its bounds, the step it would take next (`h`, NaN until
@@ -183,7 +194,8 @@ end
 
 # The loop of `evolve` and `solve` (functions positional and unspecialized: one compiled loop for all of them)
 Base.@nospecializeinfer function _drive!(integ::ThetaLIntegrator, t1::Float64, dt, saveat, tol::Float64, Nmax::Int,
-                                         callback, coarsen::Bool, several::Bool, verbose::Bool, ctrl=nothing)
+                                         callback, coarsen::Bool, several::Bool, verbose::Bool, ctrl=nothing,
+                                         mesh::Union{Nothing,AdaptiveMesh}=nothing)
     @nospecialize dt saveat callback ctrl
     keep() = several ? copy(integ.states) : integ.states[1]
     wall = time(); last = (integ.t, integ.stats.steps)        # the time and steps at the previous line
@@ -194,6 +206,8 @@ Base.@nospecializeinfer function _drive!(integ::ThetaLIntegrator, t1::Float64, d
         flush(stdout)                                  # seen at once when the output goes to a file
         last = (integ.t, integ.stats.steps)
     end
+    meshed = Dict{Int,Tuple{Int,Float64}}()            # per id: the smoothing level and mismatch of its last remesh
+    mesh === nothing || _adapt_mesh!(integ, mesh, meshed, verbose, true)
     report()
     ts = [integ.t]; out = Any[keep()]; ids = [copy(integ.ids)]
     fs = NamedTuple[integ.fields]; ys = Union{Nothing,Vector{Float64}}[integ.bulk]   # (replaced, never changed)
@@ -213,6 +227,7 @@ Base.@nospecializeinfer function _drive!(integ::ThetaLIntegrator, t1::Float64, d
             else
                 _adaptive_step!(integ, ctrl::_StepControl, stop, dt, several) || continue   # rejected: retry
             end
+            mesh === nothing || _adapt_mesh!(integ, mesh, meshed, verbose, false)
             _adapt_resolution!(integ, tol, Nmax, coarsen, calm, verbose)
             if callback !== nothing && callback(integ) === :stop
                 stopped = true; break
@@ -284,6 +299,47 @@ function _adapt_resolution!(integ::ThetaLIntegrator, tol::Float64, Nmax::Int, co
     end
     integ
 end
+# Each curve remeshed when its spacing has drifted from the mesh's density by more than `threshold`, measured against
+# the density as smoothed at its last remesh and relative to the mismatch just after it (smoothing in α depends on
+# the grid, so a fresh remesh need not measure exactly 1); a curve not yet seen (the start, or added by a callback)
+# is remeshed at once. A remesh the grid could not carry (equal arclength, or the curve kept) is measured against the
+# most smoothed density, so that it is retried once the curve has changed enough, and not at every step.
+# At the `start`, a curve the problem gave as a parametrization (its N chosen for equal arclength) is then halved
+# while remeshed it stays resolved to tol/100.
+function _adapt_mesh!(integ::ThetaLIntegrator, mesh::AdaptiveMesh, meshed::Dict{Int,Tuple{Int,Float64}},
+                      verbose::Bool, start::Bool)
+    for c in eachindex(integ.states)
+        X = integ.states[c]; id = integ.ids[c]; w = mesh_density(mesh, X)
+        if haskey(meshed, id)
+            level, mm0 = meshed[id]
+            drift = mesh_mismatch(X, _smoothed_density(w, level)) / mm0
+            drift > mesh.threshold || continue
+            why = "spacing off by " * _short(drift, 3) * " > threshold"
+        else
+            why = "start"
+        end
+        level = _remesh_curve!(integ, c, w)
+        if start && !(integ.problem.curves[c] isa ThetaLState)
+            while length(integ.states[c]) >= 128 && spectral_tail(halve_grid(integ.states[c])) < integ.tol / 100
+                N = length(integ.states[c]); halve_grid!(integ, c)
+                verbose && _report_resolution(integ, id, N, N ÷ 2, "resolved remeshed")
+                level = _remesh_curve!(integ, c, mesh_density(mesh, integ.states[c]))
+            end
+        end
+        level = level < 0 ? _SMOOTHING_LEVELS - 1 : min(level, _SMOOTHING_LEVELS - 1)
+        Xn = integ.states[c]
+        meshed[id] = (level, mesh_mismatch(Xn, _smoothed_density(mesh_density(mesh, Xn), level)))
+        if verbose
+            m = Xn.metric
+            curve = length(integ.states) == 1 ? "" : "curve " * string(id) * ": "
+            println("t = ", _short(integ.t, 4), "  ", curve, "remeshed, spacing ratio ",
+                    m === nothing ? "1" : _short(maximum(m) / minimum(m), 3), " (", why, ")")
+            flush(stdout)
+        end
+    end
+    integ
+end
+
 function _report_resolution(integ::ThetaLIntegrator, id, N::Int, Nnew::Int, why::String)
     curve = length(integ.states) == 1 ? "" : "curve " * string(id) * ": "
     println("t = ", _short(integ.t, 4), "  ", curve, "N ", N, " → ", Nnew, " (", why, ")")

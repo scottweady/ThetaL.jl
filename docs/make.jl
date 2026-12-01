@@ -28,6 +28,7 @@ makedocs(
             "method/symbols.md",
             "method/limits.md",
         ],
+        "Validation" => "validation.md",
         "Examples" => "examples.md",
         "API reference" => "api.md",
         "Code map" => "codemap.md",

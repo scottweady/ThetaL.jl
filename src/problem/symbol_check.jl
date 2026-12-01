@@ -84,7 +84,7 @@ Base.@nospecializeinfer function _measure_symbol(problem::CurveProblem, states::
     ctx = Ref{Any}(warm)
     # θ_t of the curve with φ + δ, as the step forms it from the velocity
     function θt(δ::Vector{Float64})
-        Xp = ThetaLState(X.φ .+ δ, X.L, X.x0)
+        Xp = ThetaLState(X.φ .+ δ, X.L, X.x0, X.metric, _StateCache())
         sp = copy(states); sp[curve] = Xp
         U, c, _ = _evaluate_velocity(problem, sp, ev, ctx[]); ctx[] = c
         motion, Ud = rigid_part(Xp, U[curve]; mode=problem.rigid)
@@ -99,7 +99,7 @@ Base.@nospecializeinfer function _measure_symbol(problem::CurveProblem, states::
         Jp = Jd(uc) .+ im .* Jd(us)                       # J p, p = uc + i us = w e^{ik(α−α₀)}
         λ[i, j] = sum(conj.(uc .+ im .* us) .* Jp) / sum(abs2, w)
     end
-    q = (2π / X.L) .* ks
+    q = (2π / (X.L * _min_metric(X))) .* ks              # (the symbol's wavenumber: at the finest spacing)
     (; k=ks, q, σ=vec(minimum(real.(λ); dims=2)), λ, given=_curve_rates(problem.symbol, X, ks))
 end
 

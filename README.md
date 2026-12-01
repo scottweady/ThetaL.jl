@@ -13,7 +13,9 @@ mean field coupling many particles.
 
 A curve is held as its tangent angle θ(α) and length L, α ∈ [0, 2π) an equal-arclength parameter, sampled at N
 equispaced α (`ThetaLState`: φ = θ − α, L, and the point x₀ at α = 0). Conventions (outward normal
-n = (sin θ, −cos θ), κ = θ_s > 0 on convex parts) and the equations are in the module docstring, `?ThetaL`.
+n = (sin θ, −cos θ), κ = θ_s > 0 on convex parts) and the equations are in the module docstring, `?ThetaL`. With
+adaptive meshing the points are spaced by a metric instead of at equal arclength, clustered where the curve bends
+(below).
 
 Documentation: https://scottweady.github.io/ThetaL.jl/ (getting started, the method, examples, the API reference
 and a code map). To build it locally: `julia --project=docs -e 'using Pkg; Pkg.instantiate()'` once, then
@@ -34,12 +36,13 @@ save_curves("star.csv", sol)         # t, curve id, x, y for every saved curve
 dotplot(sol)                         # the saved curves in the terminal, colored by time (DotPlots)
 ```
 
-`evolve(curve, U, tspan; dt, symbol, saveat, tol, Nmax, scheme, rigid, callback, coarsen, verbose, adaptive, errtol,
-dtmin, dtmax)`: `curve` is a parametrization `ξ -> (x, y)`, a `ThetaLState`, or a vector of them; `U(X, t)` (or
+`evolve(curve, U, tspan; dt, symbol, saveat, tol, Nmax, scheme, rigid, callback, coarsen, mesh, verbose, adaptive,
+errtol, dtmin, dtmax)`: `curve` is a parametrization `ξ -> (x, y)`, a `ThetaLState`, or a vector of them; `U(X, t)` (or
 `U(Xs, t)` for several) returns the normal velocity at the grid points; `dt` is a number or `dt(X, t)`, or with
 `adaptive = true` the step is chosen from ETDRK2's embedded error estimate, kept below `errtol` (default 1e-5;
 `dt` then the first step, or a bound if a function; `dtmin`, `dtmax`); N is chosen to `tol`, doubled when needed
-and, with `coarsen = true`, halved when the curve has become smooth; `callback(integ)` runs after each step;
+and, with `coarsen = true`, halved when the curve has become smooth; `mesh = AdaptiveMesh()` clusters the points
+where the curve bends (below); `callback(integ)` runs after each step;
 `verbose = true` prints the time, steps, last Δt, N and evaluations at each saved time (`progress_line(integ)` gives
 that line when you drive the integrator yourself).
 With [DotPlots](https://github.com/scottweady/DotPlots.jl) loaded, `dotplot(sol)` draws an `Evolution` (one frame
@@ -78,7 +81,8 @@ sol = solve(prob; tspan = (0, 1), adaptive = true, errtol = 1e-5)      # the ste
   `integ.tags`, `integ.rigid` (each curve's `RigidMotion` over the last step), `integ.stats` (steps, evaluations,
   rejections, `error_estimate`, `last_rejection`). Read them; change them only through the functions below.
   `integ.scheme`, `prob.velocity` and `prob.symbol` may be replaced between steps.
-- **Edits**: `double_grid!(integ, i)`, `halve_grid!(integ, i)` (N changed, U kept), `set_curve!`, `add_curve!`
+- **Edits**: `double_grid!(integ, i)`, `halve_grid!(integ, i)` (N changed, U kept), `remesh!(integ, i, target)`
+  (the points respaced, U interpolated), `set_curve!`, `add_curve!`
   (returns the new id), `remove_curve!`, `offset_curve!`, `curve_index(integ, id)`. Since F couples the curves,
   every other edit invalidates all velocities; the next `advance!` evaluates them first.
 - **Rejection**: `advance!` returns `:rejected` and leaves the integrator exactly as it was when the velocity
@@ -95,6 +99,30 @@ sol = solve(prob; tspan = (0, 1), adaptive = true, errtol = 1e-5)      # the ste
   A field's `transport` along the curve (W the material tangential velocity, T the frame's): `:density`
   (c_t ∋ −((W − T)c)_s − c L_t/L, ∫c ds kept), `:material` (−(W − T)c_s) or `:none`. `integ.bulk`,
   `integ.fields.c`; `sol.bulk`, `sol.fields` from `solve`.
+
+## Adaptive meshing
+
+```julia
+sol = evolve(X, U, tspan; dt, symbol, mesh = AdaptiveMesh())     # clustered where the curve bends
+Y = remesh(X, AdaptiveMesh(max_ratio = 8))                        # by hand: the same curve, respaced
+ds = arclength_weights(Y)                                        # ∫ f ds ≈ Σ f .* ds (L/N each at equal arclength)
+```
+
+The points may be spaced by a metric m(α) of mean 1, s_α = (L/2π) m (the state's `metric`; `nothing` is equal
+arclength). The step keeps it (T_α = L_t m/2π − U θ_α); between steps `remesh` resamples the curve, spectrally, onto
+a metric that equidistributes a point density w: by default (`AdaptiveMesh`) w = √(1 + (strength·κL/2π)²), each
+spacing holding as much arclength as turning, compressed to at most `max_ratio` between densest and sparsest; or
+`monitor = X -> w`, or a vector. The density is smoothed just enough for the remeshed curve to stay resolved
+(`spectral_tail` counts the metric). `evolve`/`solve` with `mesh` remesh at the start (a parametrized curve then
+starts on the fewest points that resolve it remeshed) and whenever the spacing drifts by more than `threshold`.
+
+- **The velocity must use `arclength_weights(X)`** for quadrature (and `minimum(arclength_weights(X))` for a
+  spacing-limited Δt), not `perimeter(X)/length(X)`: those are equal only at equal arclength.
+- **Fewer points, larger time error.** An 8:1 ellipse under curve shortening runs on 256 points instead of 2048
+  (ratio 8), but the symbol is frozen at the finest spacing and overstates the stiffness where the points are
+  sparse: at the same Δt its area error is about 100× larger (still second order; test/test_mesh.jl). Worth it
+  when the velocity is costly in N (a dense solve); use `adaptive = true`, or a moderate `max_ratio` (default 4).
+- On a uniform state everything computes exactly as without the feature.
 
 ## Schemes
 
@@ -125,6 +153,8 @@ symbol.
 - **Frozen symbols** must bound the true stiffness (anisotropy: the maximum of γ + γ″ on the curve). With ETDRK2 a
   symbol may overstate the true rate but must not understate it by more than a third (0 ≤ σ_true/σ ≤ 3/2);
   `check_symbol(problem)` measures the rates of the velocity and reports the step limit a weaker symbol leaves.
+- **Non-uniform grid.** On a remeshed curve the stiffness varies along it (mode k has wavenumber k/s_α); the symbol
+  at the finest spacing keeps the step stable but costs accuracy where the points are sparse (Adaptive meshing).
 - **Initial layer.** From a shape far from equilibrium under a stiff symbol (surface diffusion, σ = −q⁴), the first steps
   are first order in Δt: the small scales decay within a step and drive L_t, which the explicit update of L follows
   only for Δt ≪ 1/|σ|. Second order once relaxed (test/test_stepping.jl); `adaptive = true` in `evolve`/`solve`
@@ -135,7 +165,7 @@ symbol.
 `min_distance(states)`, `curve_integral(X, f)`, `offset_curve(X, δ)` (the parallel curve), `remove_area_rate(states,
 U; per_curve)` (per curve, or one constant for all: only the total area kept), `frame_velocity(X, U)` (the velocity
 of the tracked points, for a mesh that follows them), `rigid_part(X, U; W)`, `noise_cutoff`, `spectral_tail`,
-`double_grid`/`halve_grid`, `measure_symbol(problem)` (the small-scale rates of the velocity, measured by perturbing
+`double_grid`/`halve_grid`, `remesh`, `arclength_weights`, `measure_symbol(problem)` (the small-scale rates of the velocity, measured by perturbing
 each mode) and `check_symbol(problem; dt)` (whether the symbol bounds them); geometry of a state: `curve_points`,
 `curve_function`, `tangent_angles`, `curvature`, `arclength_derivative`, `area`, `centroid`, `perimeter`, `curve_moments`, `velocity_components`, `velocity_vectors`.
 
@@ -153,7 +183,7 @@ from its repository, to draw the curves in the terminal (played in place, then o
 | `coarsening.jl` | a coupled mean field, `init`/`advance!` by hand, particles removed as they vanish |
 | `step_control.jl` | step size from the embedded estimate: `evolve(…; adaptive = true, errtol)`, and by hand (`advance!(…; errtol)`, `stats.error_estimate`) |
 | `anisotropy.jl` | a curve-dependent symbol `(q, X) -> σ`, `solve` on a `CurveProblem` |
-| `hele_shaw.jl` | an expanding bubble growing fingers: U from a boundary integral solve, `q -> -S * q^3`, N doubling |
+| `hele_shaw.jl` | an expanding bubble growing fingers: U from a boundary integral solve, `q -> -S * q^3`, N doubling, points clustered at the tips (`mesh = AdaptiveMesh()`, `arclength_weights`) |
 | `vesicles.jl` | Willmore flow of membranes with area and length held: a pressure and a tension per curve, `q -> -q^4` |
 | `hele_shaw_bubbles.jl` | three bubbles screening each other: one coupled velocity for all, Δt from `integ.U`, stopped at close approach |
 
@@ -173,14 +203,14 @@ julia --project=examples examples/coarsening.jl
 |:--|:--|
 | `src/ThetaL.jl` | module docstring (equations, conventions, code map), exports, includes, the PrecompileTools workload |
 | `src/grid/` | `fourier.jl` (periodic grid functions: wavenumbers, spectral derivative and antiderivative, `double_grid`, `halve_grid`, a trigonometric interpolant), `work.jl` (their work arrays: in-place FFT plans and scratch vectors per N, kept per task) |
-| `src/curves/` | `state.jl` (the state and its geometry), `construct.jl` (`from_curve`, `from_arclength_samples`), `measures.jl` (utilities for callers) |
+| `src/curves/` | `state.jl` (the state and its geometry), `construct.jl` (`from_curve`, `from_arclength_samples`), `measures.jl` (utilities for callers), `remesh.jl` (adaptive meshing: `remesh`, `AdaptiveMesh`) |
 | `src/stepping/` | `symbols.jl` (the rates σ(q) of a curve), `filter.jl` (`SpectralFilter`, `noise_cutoff`), `kinematics.jl` (`thetaL_rhs`, `rigid_part`, `frame_velocity`), `schemes.jl` (`ETDRK2`, `ExpEuler`, their weights), `carried.jl` (the step's part for carried state: transport, combination), `step.jl` (the generic step, `thetaL_step`) |
 | `src/problem/` | `evaluation.jl` (`Evaluation`, `StepFailure`, reading the velocity's result), `problem.jl` (`CurveProblem`), `carried.jl` (`CurveField`, `BulkState`: state carried with the curves) |
 | `src/integrator/` | `integrator.jl` (`ThetaLIntegrator`, `init`, `advance!`, `step!`), `edits.jl`, `checkpoint.jl` |
 | `src/drivers/` | `evolve.jl` (`evolve`, `solve`, `Evolution`, `save_curves`) |
 | `ext/ThetaLDotPlotsExt.jl` | `dotplot` of a curve, of curves and of an `Evolution`, loaded with DotPlots (a weak dependency) |
 | `examples/` | the examples above, and their environment |
-| `test/` | `test_curves.jl`, `test_stepping.jl` (kinematics and schemes), `test_integrator.jl`, `test_drivers.jl`, `test_carried.jl` (state carried with the curves); `common/` (shared helpers) |
+| `test/` | `test_curves.jl`, `test_stepping.jl` (kinematics and schemes), `test_integrator.jl`, `test_drivers.jl`, `test_carried.jl` (state carried with the curves), `test_mesh.jl` (adaptive meshing); `common/` (shared helpers) |
 | `docs/` | the documentation: `make.jl`, `src/` (pages, assets), `figures/` (`make_data.jl`, `plot_figures.py`, the data), `codemap.jl` (the code map) |
 
 Compile time: the kernels are loops on `Vector{Float64}`/`Vector{ComplexF64}` (no fused broadcasts or

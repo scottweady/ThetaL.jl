@@ -11,6 +11,7 @@ User API: `evolve(curve, U, tspan; dt, symbol, saveat, tol, scheme, rigid, callb
 - Home: what it does, one call, what it offers
 - Getting started: installation, evolve, a problem and its integrator, the velocity protocol, the symbol, edits, rejection, restarts
 - Method: kinematics and the rigid split; schemes (exponential RK weights, the error estimate, adding a scheme); symbols, filter and resolution; limits (close approach, smoothness of the velocity, the tangential transport, the initial layer)
+- Validation: order in time (rigid motion, a linear flow, surface diffusion, a manufactured ellipse); the vortex wind-up against its exact flow map (orders 2 and 1 in Δt, exponential in N); circle linear stability against Gage–Hamilton (1986) and Mullins (1957) rates (within 1e-6); measure_symbol against the exact circle linearizations (1e-7), the leading term on a star, and a varying mobility from windows; area laws of curve shortening and surface diffusion; vesicle equilibria (energy exponential in N, shape-equation residual < 1e-11)
 - Examples: mean curvature flow, wind-up in a vortex, Hele-Shaw with one bubble, Hele-Shaw with three bubbles (several coupled curves), vesicles (Willmore flow with area and length held); further scripts in examples/: surface diffusion, step-size control, anisotropy, rigid rotation, coarsening
 - API reference: every exported name
 - Code map: which functions each feature runs, and the layout of src/

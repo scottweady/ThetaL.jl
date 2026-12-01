@@ -29,26 +29,43 @@ csv("mcf_area.csv", ("t", "area", "exact"), [(t, area(X), area(sol.curves[1]) - 
 flower = θ -> (1 + 0.25cos(4θ)) .* (cos(θ), sin(θ))        # for the step control below
 
 ω(r) = r < 1e-8 ? 1 - r^2 / 2 : -expm1(-r^2) / r^2
-sol = evolve(θ -> (1.0 + 0.5cos(θ), 0.5sin(θ)), field(x -> ω(hypot(x...)) .* (-x[2], x[1])), (0, 10.0);
-             dt=(X, t) -> 0.5perimeter(X) / length(X.φ), saveat=0:0.125:10)
+disk = θ -> (1.0 + 0.5cos(θ), 0.5sin(θ))
+vortex = field(x -> ω(hypot(x...)) .* (-x[2], x[1]))
+# The exact curve at t is the image of the circle |x - (1, 0)| = 1/2 under x -> R(ω(|x|) t) x (each radius keeps its
+# own angular speed). F(x, t) pulls x back and measures it against the circle; |F|/|∇F| is the distance to the exact
+# curve to first order in F.
+function vortex_level(x, t)
+    r = hypot(x...); a = -ω(r) * t
+    hypot(cos(a) * x[1] - sin(a) * x[2] - 1, sin(a) * x[1] + cos(a) * x[2]) - 0.5
+end
+function vortex_error(X, t; h=1e-7)
+    maximum(curve_points(X)) do p
+        x = (p[1], p[2])
+        gx = (vortex_level(x .+ (h, 0), t) - vortex_level(x .- (h, 0), t)) / 2h
+        gy = (vortex_level(x .+ (0, h), t) - vortex_level(x .- (0, h), t)) / 2h
+        abs(vortex_level(x, t)) / hypot(gx, gy)
+    end
+end
+sol = evolve(disk, vortex, (0, 10.0); dt=(X, t) -> 0.5minimum(arclength_weights(X)), saveat=0:0.125:10)
 csv("vortex_movie.csv", ("t", "curve", "x", "y"), reduce(vcat, [points_rows(t, 1, X) for (t, X) in zip(sol.t, sol.curves)]))
-csv("vortex_resolution.csv", ("t", "N", "length"), [(t, length(X.φ), X.L) for (t, X) in zip(sol.t, sol.curves)])
+csv("vortex_resolution.csv", ("t", "N", "length", "error"),
+    [(t, length(X.φ), X.L, vortex_error(X, t)) for (t, X) in zip(sol.t, sol.curves)])
 
 # Hele-Shaw: an expanding bubble, the exterior Dirichlet problem by a Cauchy integral (examples/hele_shaw.jl)
 function hele_shaw(X, t; S=0.005, J=2π)
-    N, ds = length(X), perimeter(X) / length(X)
+    N, ds = length(X), arclength_weights(X)
     z = [complex(x...) for x in curve_points(X)]; τ = cis.(tangent_angles(X)); zc = complex(centroid(X)...)
-    C = [i == j ? 0.0im : τ[j] * ds / (2π * im * (z[j] - z[i])) for i in 1:N, j in 1:N]
+    C = [i == j ? 0.0im : τ[j] * ds[j] / (2π * im * (z[j] - z[i])) for i in 1:N, j in 1:N]
     c = vec(sum(C; dims=2))
-    A = real.(C); A[diagind(A)] .-= real.(c); A .+= ds
+    A = real.(C); A[diagind(A)] .-= real.(c); A .+= ds'
     μ = A \ (-S .* curvature(X) .+ (J / 2π) .* log.(abs.(z .- zc)))
     g = arclength_derivative(X, μ) .* conj.(τ)
     gs = complex.(arclength_derivative(X, real.(g)), arclength_derivative(X, imag.(g)))
-    ∇p = C * g .- c .* g .+ gs .* (ds / (2π * im)) .- (J / 2π) ./ (z .- zc)
+    ∇p = C * g .- c .* g .+ gs .* (ds ./ (2π * im)) .- (J / 2π) ./ (z .- zc)
     -real.(∇p .* (-im .* τ))
 end
 sol = evolve(θ -> (1 + 0.05cos(3θ) + 0.03sin(5θ) + 0.02cos(8θ)) .* (cos(θ), sin(θ)), hele_shaw, (0, 8.0);
-             dt=(X, t) -> 0.5perimeter(X) / length(X), symbol=q -> -0.005q^3, Nmax=1024, saveat=0:0.1:8)
+             dt=(X, t) -> 0.5minimum(arclength_weights(X)), symbol=q -> -0.005q^3, Nmax=1024, saveat=0:0.1:8)
 csv("hele_shaw_movie.csv", ("t", "curve", "x", "y"), reduce(vcat, [points_rows(t, 1, X) for (t, X) in zip(sol.t, sol.curves)]))
 csv("hele_shaw_area.csv", ("t", "area", "exact", "N"),
     [(t, area(X), area(sol.curves[1]) + 2π * t, length(X)) for (t, X) in zip(sol.t, sol.curves)])
@@ -64,7 +81,7 @@ end
 function hele_shaw_bubbles(Xs, t; S=0.01, J=fill(2π, length(Xs)))
     nb = length(Xs); e = cumsum(length.(Xs)); blocks = [e[k]-length(Xs[k])+1:e[k] for k in 1:nb]
     z = [complex(x...) for X in Xs for x in curve_points(X)]; τ = reduce(vcat, [cis.(tangent_angles(X)) for X in Xs])
-    w = reduce(vcat, [fill(perimeter(X) / length(X), length(X)) for X in Xs]); c = source_point.(Xs); n = length(z)
+    w = reduce(vcat, arclength_weights.(Xs)); c = source_point.(Xs); n = length(z)
     C = [i == j ? 0.0im : τ[j] * w[j] / (2π * im * (z[j] - z[i])) for i in 1:n, j in 1:n]
     own = zeros(ComplexF64, n)
     for r in blocks, i in r; own[i] = sum(@view C[i, r]); end
@@ -83,7 +100,7 @@ bubble(x0, y0, r, ϕ) = θ -> (x0 + r * (1 + 0.04cos(3θ + ϕ) + 0.03sin(5θ + 2
                              y0 + r * (1 + 0.04cos(3θ + ϕ) + 0.03sin(5θ + 2ϕ)) * sin(θ))
 Xs = [bubble(2.2cos(a), 2.2sin(a), r, a) for (a, r) in zip((π / 2, 7π / 6, 11π / 6), (0.7, 0.5, 0.6))]
 umax = Ref(maximum(U -> maximum(abs, U), hele_shaw_bubbles(from_curve.(Xs), 0.0)))
-sol = evolve(Xs, hele_shaw_bubbles, (0, 6.0); dt=(Xs, t) -> 0.25minimum(X -> perimeter(X) / length(X), Xs) / umax[],
+sol = evolve(Xs, hele_shaw_bubbles, (0, 6.0); dt=(Xs, t) -> 0.25minimum(X -> minimum(arclength_weights(X)), Xs) / umax[],
              symbol=q -> -0.01q^3, Nmax=512, saveat=0:0.1:6,
              callback=integ -> (umax[] = maximum(U -> maximum(abs, U), integ.U);
                                 min_distance(integ.states) < 0.05 ? :stop : nothing))
@@ -112,13 +129,10 @@ end
 Xs = [ellipse(ν, x0, y0) for (ν, x0, y0) in ((0.9, 0, 0), (0.75, 5, 0), (0.6, 0, -2.8), (0.45, 5, -2.8))]
 A0 = [area(from_curve(X)) for X in Xs]; L0 = [perimeter(from_curve(X)) for X in Xs]
 sol = evolve(Xs, (Xs, t) -> willmore.(Xs, A0, L0), (0, 0.5);
-             dt=(Xs, t) -> min(1e-3, 0.0125 / maximum(X -> maximum(abs, curvature(X))^4, Xs)), symbol=q -> -q^4,
-             saveat=[0; exp10.(range(-4, log10(0.5), length=60))])
+             dt=(Xs, t) -> min(1e-3, 0.0125 / maximum(X -> maximum(abs, curvature(X))^4, Xs)), symbol=q -> -q^4)
 vrows(t, Xs, m=512) = reduce(vcat, [(x = curve_points(X); k = max(1, length(x) ÷ m);
                                       [(t, id, p[1], p[2]) for p in [x[1:k:end]; [x[1]]]]) for (id, X) in enumerate(Xs)])
-csv("vesicles_movie.csv", ("t", "curve", "x", "y"), reduce(vcat, [vrows(t, Xs, 128) for (t, Xs) in zip(sol.t, sol.curves)]))
-csv("vesicles_energy.csv", ("t", "curve", "nu", "energy"),
-    [(t, k, reduced_area(Xs[k]), curve_integral(Xs[k], curvature(Xs[k]) .^ 2) / 2) for (t, Xs) in zip(sol.t, sol.curves) for k in 1:4])
+csv("vesicles_final.csv", ("t", "curve", "x", "y"), vrows(sol.t[end], sol.curves[end]))
 
 # ---- convergence ------------------------------------------------------------------------------------------------
 # rigid rotation of a smooth curve about an outside point, one turn: the rigid part taken out (any scheme) or not
@@ -199,3 +213,97 @@ while fl.t < 0.2
 end
 csv("step_control.csv", ("t", "dt", "error_estimate"), rows)
 @printf("step control: %d steps, %d rejected\n", fl.stats.steps, fl.stats.rejections)
+
+# ---- validation: exact solutions, linear theory, conservation laws, spectral accuracy (docs/src/validation.md) ----
+# the vortex wind-up against its exact flow map: in Δt at N = 256, in N at Δt = 5e-4 (N held: Nmax = N, tol = 1)
+rows = []
+for dt in (0.05, 0.025, 0.0125, 0.00625, 0.003125), (name, scheme) in (("ETDRK2", ETDRK2()), ("ExpEuler", ExpEuler()))
+    X = evolve(from_curve(disk, 256), vortex, (0, 2.0); dt, scheme, Nmax=256).curves[end]
+    push!(rows, (dt, name, vortex_error(X, 2.0)))
+end
+csv("val_vortex_dt.csv", ("dt", "scheme", "error"), rows)
+csv("val_vortex_N.csv", ("N", "error"),
+    [(N, vortex_error(evolve(from_curve(disk, N), vortex, (0, 2.0); dt=5e-4, Nmax=N, tol=1.0).curves[end], 2.0))
+     for N in (16, 24, 32, 48, 64, 96, 128)])
+
+# linear stability of a circle, r = 1 + ε cos kθ: the amplitude of mode k (a least-squares fit in the harmonics of k,
+# which the k-fold symmetry keeps to) against the closed forms
+function mode_amplitude(X, k)
+    x = curve_points(X); θ = [atan(p[2], p[1]) for p in x]
+    (hcat([cos.(m * k .* θ) for m in 0:4]...) \ [hypot(p...) for p in x])[2]
+end
+linear_cases = (
+    ("mean curvature flow", (X, t) -> -curvature(X), q -> -q^2, 0.3, 1e-4, 2:5,
+     (k, t) -> sqrt(1 - 2t)^(k^2 - 1)),                                              # R² = 1 - 2t, a ∝ R^(k²-1)
+    ("surface diffusion", (X, t) -> κss(X), q -> -q^4, 0.02, 1e-5, 2:5,
+     (k, t) -> exp(-k^2 * (k^2 - 1) * t)))                                           # Mullins (1957)
+rows = []
+for (name, V, sym, Tend, dt, ks, theory) in linear_cases, k in ks
+    s = evolve(from_curve(θ -> (1 + 1e-4cos(k * θ)) .* (cos(θ), sin(θ)), 128), V, (0, Tend); dt, symbol=sym,
+               Nmax=128, saveat=range(0, Tend, length=21))
+    a0 = mode_amplitude(s.curves[1], k)
+    append!(rows, [(name, k, t, mode_amplitude(X, k) / a0, theory(k, t)) for (t, X) in zip(s.t, s.curves)])
+end
+csv("val_linear.csv", ("problem", "k", "t", "ratio", "theory"), rows)
+
+# the area laws, which no step imposes: mean curvature flow (dA/dt = -2π, to half the extinction time, Δt = c/max κ²,
+# N = 256 held) and surface diffusion (dA/dt = 0, the flower relaxed past its initial layer, to t = 0.02, N = 128 held)
+rows = []
+A0 = area(from_curve(star, 256)); Th = A0 / 4π
+for c in (0.1, 0.05, 0.025, 0.0125, 0.00625), (name, scheme) in (("ETDRK2", ETDRK2()), ("ExpEuler", ExpEuler()))
+    X = evolve(from_curve(star, 256), (X, t) -> -curvature(X), (0, Th); dt=(X, t) -> c / maximum(abs2, curvature(X)),
+               symbol=q -> -q^2, Nmax=256, scheme).curves[end]
+    push!(rows, ("mean curvature flow", name, c, abs(area(X) - (A0 - 2π * Th)) / A0))
+end
+fl0 = evolve(from_curve(flower, 128), sdV, (0, 0.002); dt=1e-6, symbol=sd, Nmax=128).curves[end]
+A0 = area(fl0)
+for dt in (1e-3, 5e-4, 2.5e-4, 1.25e-4, 6.25e-5), (name, scheme) in (("ETDRK2", ETDRK2()), ("ExpEuler", ExpEuler()))
+    X = evolve(fl0, sdV, (0, 0.02); dt, symbol=sd, Nmax=128, scheme).curves[end]
+    push!(rows, ("surface diffusion", name, dt, abs(area(X) - A0) / A0))
+end
+csv("val_area.csv", ("problem", "scheme", "step", "error"), rows)
+
+# vesicle equilibria: the bending energy at t = 1 against N (N held), and the residual of the shape equation
+# max |κ_ss + κ³/2 + p - σκ| (the velocity itself) in time, at N = 128
+rows = []; rrows = []
+for ν in (0.9, 0.6)
+    γ = ellipse(ν, 0, 0); Xf = from_curve(γ, 1024); Aν, Lν = area(Xf), perimeter(Xf)
+    for N in (16, 24, 32, 48, 64, 96, 128, 256)
+        s = evolve(from_curve(γ, N), (X, t) -> willmore(X, Aν, Lν), (0, 1.0); symbol=q -> -q^4, Nmax=N, tol=1.0,
+                   dt=(X, t) -> min(1e-3, 0.0125 / maximum(abs, curvature(X))^4),
+                   saveat=N == 128 ? exp10.(range(-4, 0, length=41)) : nothing)
+        X = s.curves[end]
+        push!(rows, (ν, N, curve_integral(X, curvature(X) .^ 2) / 2, abs(reduced_area(X) - ν)))
+        N == 128 && append!(rrows, [(ν, t, maximum(abs, willmore(Y, Aν, Lν))) for (t, Y) in zip(s.t, s.curves)])
+    end
+end
+csv("val_vesicle_N.csv", ("nu", "N", "energy", "nu_error"), rows)
+csv("val_vesicle_residual.csv", ("nu", "t", "residual"), rrows)
+
+# measure_symbol against known rates: on the unit circle the exact linearizations (curve shortening 2 - q², surface
+# diffusion q² - q⁴); on the five-lobed star the approach to the leading term (-q², -q⁴); and the local rate of
+# U = -a(x)κ, a = 1 + 0.8x₁, on the unit circle, from 16 windows, against a(x(α₀))q²
+MCFp = (Xs, ev; warm) -> [-curvature(X) for X in Xs]
+SDp = (Xs, ev; warm) -> [κss(X) for X in Xs]
+circ = from_curve(θ -> (cos(θ), sin(θ)), 128)
+rows = []
+for (name, U, exact) in (("curve shortening", MCFp, q -> 2 - q^2), ("surface diffusion", SDp, q -> q^2 - q^4))
+    r = measure_symbol(CurveProblem([circ], U); k=2:63)
+    append!(rows, [(name, r.q[i], r.σ[i], exact(r.q[i])) for i in eachindex(r.k)])
+end
+csv("val_symbol_circle.csv", ("flow", "q", "measured", "exact"), rows)
+rows = []
+star256 = from_curve(star, 256)
+for (name, U, p) in (("curve shortening", MCFp, 2), ("surface diffusion", SDp, 4))
+    r = measure_symbol(CurveProblem([star256], U); k=[8, 12, 16, 24, 32, 48, 64, 80, 96])
+    append!(rows, [(name, r.q[i], r.σ[i], -r.q[i]^p) for i in eachindex(r.k)])
+end
+csv("val_symbol_star.csv", ("flow", "q", "measured", "leading"), rows)
+mobility(x) = 1 + 0.8x[1]
+Ua = (Xs, ev; warm) -> [-mobility.(curve_points(Xs[1])) .* curvature(Xs[1])]
+rows = []
+for k in (16, 32, 48)
+    r = measure_symbol(CurveProblem([circ], Ua); k=[k], windows=16)
+    append!(rows, [(k, 2π * (j - 1) / 16, -real(r.λ[1, j]) / k^2) for j in 1:16])
+end
+csv("val_symbol_windows.csv", ("k", "alpha0", "stiffness"), rows)

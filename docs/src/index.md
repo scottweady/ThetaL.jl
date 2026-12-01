@@ -51,5 +51,7 @@ dotplot(sol)       # the curves in the terminal, colored by time
 
 - [Getting started](@ref): installation, one call, a problem and its integrator, the velocity protocol.
 - [Method](@ref "Method overview"): the kinematics, the rigid split, the schemes, the symbols, and the limits.
+- [Validation](@ref): convergence in time and space, exact solutions, linear stability against theory, and
+  conservation laws.
 - [Examples](@ref): mean curvature flow, wind-up in a vortex, Hele-Shaw with one bubble and with three, and vesicles.
 - [API reference](@ref) and the [Code map](@ref): every function, and which feature runs it.
